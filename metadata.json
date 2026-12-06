@@ -1,0 +1,6 @@
+{
+  "name": "Banglabook",
+  "description": "Connect and share with the people in your life on Banglabook — real-time social network with Firebase and Telegram Channel media storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

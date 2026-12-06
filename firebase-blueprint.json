@@ -1,0 +1,525 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Publicly discoverable Banglabook user profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nameLower": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarFileId": { "type": "string", "maxLength": 256 },
+        "coverFileId": { "type": "string", "maxLength": 256 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "work": { "type": "string", "maxLength": 160 },
+        "education": { "type": "string", "maxLength": 160 },
+        "hometown": { "type": "string", "maxLength": 120 },
+        "relationshipStatus": { "type": "string", "maxLength": 60 },
+        "defaultAudience": { "type": "string", "enum": ["Public", "Friends", "Only Me"] },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "nameLower", "username", "visibility", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user PII isolated strictly to the account owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Friend request or accepted friendship between exactly two users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "users": { "type": "array", "description": "Fixed 2-element array of participant UIDs." },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "users", "requesterId", "recipientId", "status", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Feed post with text, Telegram media references, feeling, and audience.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "text": { "type": "string", "maxLength": 5000 },
+        "media": { "type": "array", "description": "Up to 10 media objects backed by Telegram file_ids." },
+        "hasVideo": { "type": "boolean" },
+        "feeling": { "type": "string", "maxLength": 80 },
+        "audience": { "type": "string", "enum": ["Public", "Friends", "Only Me"] },
+        "sharedPostId": { "type": "string", "maxLength": 128 },
+        "sharedPostAuthorName": { "type": "string", "maxLength": 100 },
+        "sharedPostText": { "type": "string", "maxLength": 1000 },
+        "sharedPostMediaFileId": { "type": "string", "maxLength": 256 },
+        "telegramBackupMessageId": { "type": "number" },
+        "reactionCounts": { "type": "object" },
+        "commentCount": { "type": "number" },
+        "shareCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "text", "media", "hasVideo", "audience", "reactionCounts", "commentCount", "shareCount", "createdAt", "updatedAt"]
+    },
+    "PostReaction": {
+      "title": "PostReaction",
+      "description": "Single user reaction to a post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["like", "love", "care", "haha", "wow", "sad", "angry"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "type", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment or nested reply on a post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageFileId": { "type": "string", "maxLength": 256 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour expiring photo or text story backed by Telegram.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "type": { "type": "string", "enum": ["image", "text"] },
+        "text": { "type": "string", "maxLength": 400 },
+        "bgColor": { "type": "string", "maxLength": 40 },
+        "mediaFileId": { "type": "string", "maxLength": 256 },
+        "telegramMessageId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "type", "text", "bgColor", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1-on-1 Messenger thread metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array", "description": "Fixed 2-element list of participant UIDs." },
+        "participantNames": { "type": "object" },
+        "participantAvatars": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "unreadBy": { "type": "array" },
+        "typingBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "participantNames", "participantAvatars", "lastMessage", "unreadBy", "typingBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Single Messenger message inside a conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaFileId": { "type": "string", "maxLength": 256 },
+        "mediaType": { "type": "string", "enum": ["", "image", "video", "audio"] },
+        "telegramMessageId": { "type": "number" },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "text", "mediaType", "readBy", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time notification triggered by social activity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "type": { "type": "string", "enum": ["friend_request", "friend_accept", "reaction", "comment", "share", "message"] },
+        "targetId": { "type": "string", "maxLength": 260 },
+        "targetType": { "type": "string", "enum": ["post", "user", "conversation"] },
+        "message": { "type": "string", "maxLength": 300 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "actorId", "actorName", "type", "targetId", "targetType", "message", "read", "createdAt"]
+    },
+    "MarketplaceListing": {
+      "title": "MarketplaceListing",
+      "description": "Item listed on Banglabook Marketplace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sellerAvatarFileId": { "type": "string", "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "enum": ["BDT", "USD"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "location": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "imageFileId": { "type": "string", "maxLength": 256 },
+        "telegramMessageId": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "sold"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerId", "sellerName", "title", "price", "currency", "category", "location", "description", "status", "createdAt", "updatedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Community group on Banglabook.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "privacy": { "type": "string", "enum": ["Public", "Private"] },
+        "coverFileId": { "type": "string", "maxLength": 256 },
+        "coverTelegramMessageId": { "type": "number" },
+        "requiresPostApproval": { "type": "boolean" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "category", "privacy", "creatorId", "creatorName", "memberCount", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Member record inside a group.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "avatarFileId": { "type": "string", "maxLength": 256 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "role", "joinedAt"]
+    },
+    "GroupPost": {
+      "title": "GroupPost",
+      "description": "Post published inside a Banglabook group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "text": { "type": "string", "maxLength": 5000 },
+        "media": { "type": "array" },
+        "status": { "type": "string", "enum": ["approved", "pending"] },
+        "telegramBackupMessageId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "authorId", "authorName", "text", "media", "createdAt", "updatedAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Marketplace listing with BDT pricing, condition, multi-photo Telegram media, and location.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sellerAvatarFileId": { "type": "string", "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "enum": ["BDT", "USD"] },
+        "condition": { "type": "string", "enum": ["New", "Used - Like New", "Used - Good", "Used - Fair"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "location": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "photos": { "type": "array" },
+        "imageFileId": { "type": "string", "maxLength": 256 },
+        "telegramMessageId": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "sold"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerId", "sellerName", "title", "price", "currency", "condition", "category", "location", "description", "photos", "status", "createdAt", "updatedAt"]
+    },
+    "BanglabookPage": {
+      "title": "BanglabookPage",
+      "description": "Public Business, Creator, or Community Page on Banglabook.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "avatarFileId": { "type": "string", "maxLength": 256 },
+        "avatarTelegramMessageId": { "type": "number" },
+        "coverFileId": { "type": "string", "maxLength": 256 },
+        "coverTelegramMessageId": { "type": "number" },
+        "followerCount": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "ownerName", "name", "category", "bio", "followerCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "PageFollower": {
+      "title": "PageFollower",
+      "description": "Follower / like record for a Banglabook Page.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "followedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "followedAt"]
+    },
+    "PagePost": {
+      "title": "PagePost",
+      "description": "Post published as a Banglabook Page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "pageAvatarFileId": { "type": "string", "maxLength": 256 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "maxLength": 5000 },
+        "media": { "type": "array" },
+        "telegramBackupMessageId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "pageId", "pageName", "authorId", "text", "media", "createdAt", "updatedAt"]
+    },
+    "SavedItem": {
+      "title": "SavedItem",
+      "description": "Unified saved post, video, or marketplace listing inside a user collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": { "type": "string", "enum": ["post", "video", "listing"] },
+        "collectionName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "mediaFileId": { "type": "string", "maxLength": 256 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "priceText": { "type": "string", "maxLength": 40 },
+        "sourceUrl": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "itemId", "itemType", "collectionName", "title", "subtitle", "sourceUrl", "savedAt"]
+    },
+    "VideoItem": {
+      "title": "VideoItem",
+      "description": "Watch video or vertical Reel stored in Telegram Channel and indexed in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "kind": { "type": "string", "enum": ["watch", "reel"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "caption": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "videoFileId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "thumbnailFileId": { "type": "string", "maxLength": 256 },
+        "telegramMessageId": { "type": "number" },
+        "thumbnailTelegramMessageId": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "viewCount": { "type": "number" },
+        "reactionCounts": { "type": "object" },
+        "commentCount": { "type": "number" },
+        "shareCount": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "kind", "title", "caption", "category", "videoFileId", "telegramMessageId", "durationSec", "viewCount", "reactionCounts", "commentCount", "shareCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "VideoReaction": {
+      "title": "VideoReaction",
+      "description": "User reaction on a Watch video or Reel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["like", "love", "care", "haha", "wow", "sad", "angry"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "type", "createdAt", "updatedAt"]
+    },
+    "VideoComment": {
+      "title": "VideoComment",
+      "description": "Comment on a Watch video or Reel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "SavedVideo": {
+      "title": "SavedVideo",
+      "description": "User watchlist / saved video bookmark.",
+      "type": "object",
+      "properties": {
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["videoId", "savedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Publicly discoverable user profiles without PII."
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user PII such as email address, accessible only by owner."
+    },
+    "/users/{userId}/friends_posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Posts shared with Friends only."
+    },
+    "/users/{userId}/private_posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Posts shared with Only Me."
+    },
+    "/users/{userId}/saved_videos/{videoId}": {
+      "schema": { "$ref": "#/entities/SavedVideo" },
+      "description": "User saved videos and watchlist bookmarks."
+    },
+    "/users/{userId}/saved_items/{savedId}": {
+      "schema": { "$ref": "#/entities/SavedItem" },
+      "description": "Personalized Saved collection items (posts, videos, listings)."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Friendships and friend requests keyed by sorted UID pair."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Public news feed posts."
+    },
+    "/post_interactions/{postId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/PostReaction" },
+      "description": "User reactions per post."
+    },
+    "/post_interactions/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments and nested replies per post."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour expiring photo or text stories."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "1-on-1 Messenger conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time messages within a conversation."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User notifications."
+    },
+    "/marketplace_listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketplaceListing" },
+      "description": "Legacy marketplace listings."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Banglabook Marketplace listings with BDT pricing and multi-photo media."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Community groups."
+    },
+    "/groups/{groupId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Group membership records."
+    },
+    "/groups/{groupId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/GroupPost" },
+      "description": "Posts inside a group."
+    },
+    "/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/BanglabookPage" },
+      "description": "Banglabook Pages for Businesses, Creators, and Communities."
+    },
+    "/pages/{pageId}/followers/{userId}": {
+      "schema": { "$ref": "#/entities/PageFollower" },
+      "description": "Followers / likes for a Banglabook Page."
+    },
+    "/pages/{pageId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/PagePost" },
+      "description": "Posts published by a Banglabook Page."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoItem" },
+      "description": "Watch videos and Reels indexed from Telegram Channel."
+    },
+    "/video_interactions/{videoId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/VideoReaction" },
+      "description": "User reactions on videos and reels."
+    },
+    "/video_interactions/{videoId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/VideoComment" },
+      "description": "Comments on videos and reels."
+    }
+  }
+}

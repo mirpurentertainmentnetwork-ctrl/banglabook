@@ -1,0 +1,505 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Bell,
+  Bookmark,
+  CalendarHeart,
+  Clapperboard,
+  Flag,
+  Globe,
+  Home,
+  LogOut,
+  MessageCircle,
+  Moon,
+  Search,
+  Settings,
+  ShoppingBag,
+  Sun,
+  Tv,
+  Users,
+  UsersRound,
+} from 'lucide-react';
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import { db } from '../firebase';
+import { useApp } from '../contexts/AppContext';
+import { useAuth } from '../contexts/AuthContext';
+import { markNotificationRead } from '../services/firestoreService';
+import type { Post } from '../types/banglabook';
+import { formatRelativeTime } from '../utils/banglabookLogic';
+import { t } from '../utils/i18n';
+import { Avatar } from './Avatar';
+
+export function TopNav() {
+  const { profile, logout } = useAuth();
+  const {
+    theme,
+    setTheme,
+    language,
+    setLanguage,
+    allUsers,
+    notifications,
+    unreadNotificationCount,
+    conversations,
+    unreadMessageCount,
+    openChatWithUser,
+    usersById,
+  } = useApp();
+
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchablePosts, setSearchablePosts] = useState<Post[]>([]);
+  const [openMenu, setOpenMenu] = useState<'messenger' | 'notifications' | 'account' | null>(null);
+
+  const navRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+        setSearchFocused(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  useEffect(() => {
+    if (!searchFocused || searchablePosts.length > 0) return;
+    getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(40)))
+      .then((snap) => {
+        setSearchablePosts(snap.docs.map((d) => d.data() as Post));
+      })
+      .catch(() => {
+        // Ignore silent prefetch errors
+      });
+  }, [searchFocused, searchablePosts.length]);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return { users: [], posts: [] };
+    const matchedUsers = allUsers
+      .filter(
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.username.toLowerCase().includes(q) ||
+          (u.hometown || '').toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+    const matchedPosts = searchablePosts
+      .filter(
+        (p) =>
+          p.text.toLowerCase().includes(q) ||
+          p.authorName.toLowerCase().includes(q)
+      )
+      .slice(0, 4);
+    return { users: matchedUsers, posts: matchedPosts };
+  }, [searchQuery, allUsers, searchablePosts]);
+
+  const centerTabs = [
+    { path: '/', label: t(language, 'home'), icon: Home },
+    { path: '/friends', label: t(language, 'friends'), icon: Users },
+    { path: '/watch', label: t(language, 'watch'), icon: Tv },
+    { path: '/reels', label: t(language, 'reels'), icon: Clapperboard },
+    { path: '/marketplace', label: t(language, 'marketplace'), icon: ShoppingBag },
+    { path: '/groups', label: t(language, 'groups'), icon: UsersRound },
+  ];
+
+  return (
+    <header
+      ref={navRef}
+      className="fixed top-0 inset-x-0 z-40 h-14 bg-white dark:bg-[#242526] border-b border-black/10 dark:border-white/10 shadow-xs px-3 sm:px-4 flex items-center justify-between gap-3"
+    >
+      {/* Left: Brand logo + Live Global Search */}
+      <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[300px]">
+        <Link
+          to="/"
+          aria-label="Banglabook Home"
+          className="w-10 h-10 rounded-full bg-[#0866FF] text-white flex items-center justify-center font-extrabold text-2xl tracking-tight shrink-0 shadow-xs hover:bg-[#0756D6] transition-colors"
+        >
+          b
+        </Link>
+
+        <div className="relative flex-1 max-w-[240px]">
+          <Search className="w-4 h-4 text-[#65676B] dark:text-[#B0B3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onFocus={() => setSearchFocused(true)}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t(language, 'searchPlaceholder')}
+            aria-label={t(language, 'searchPlaceholder')}
+            className="w-full h-10 pl-9 pr-3 rounded-full bg-[#F0F2F5] dark:bg-[#3A3B3C] text-sm text-[#050505] dark:text-[#E4E6EB] placeholder-[#65676B] dark:placeholder-[#B0B3B8] focus:outline-none focus:ring-2 focus:ring-[#0866FF]"
+          />
+
+          {searchFocused && searchQuery.trim().length > 0 && (
+            <div className="absolute left-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-lg p-2 z-50">
+              {searchResults.users.length === 0 && searchResults.posts.length === 0 ? (
+                <p className="text-sm text-[#65676B] dark:text-[#B0B3B8] p-3 text-center">
+                  No results found for &ldquo;{searchQuery}&rdquo;
+                </p>
+              ) : (
+                <div className="space-y-1 max-h-80 overflow-y-auto">
+                  {searchResults.users.map((u) => (
+                    <button
+                      key={u.uid}
+                      type="button"
+                      onClick={() => {
+                        setSearchFocused(false);
+                        setSearchQuery('');
+                        navigate(`/profile/${u.uid}`);
+                      }}
+                      className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-left transition-colors"
+                    >
+                      <Avatar name={u.name} fileId={u.avatarFileId} size="sm" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#050505] dark:text-[#E4E6EB] truncate">
+                          {u.name}
+                        </p>
+                        <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] truncate">
+                          @{u.username}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                  {searchResults.posts.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setSearchFocused(false);
+                        setSearchQuery('');
+                        navigate(`/profile/${p.authorId}`);
+                      }}
+                      className="w-full flex items-start gap-2.5 p-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-left transition-colors"
+                    >
+                      <Search className="w-4 h-4 mt-0.5 text-[#65676B] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#050505] dark:text-[#E4E6EB] truncate">
+                          {p.authorName}
+                        </p>
+                        <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] line-clamp-2">
+                          {p.text}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Center: Primary navigation tabs */}
+      <nav aria-label="Main navigation" className="hidden md:flex items-center justify-center gap-1 h-full flex-1 max-w-[660px]">
+        {centerTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active =
+            tab.path === '/'
+              ? location.pathname === '/'
+              : location.pathname.startsWith(tab.path);
+          return (
+            <Link
+              key={tab.path}
+              to={tab.path}
+              aria-label={tab.label}
+              title={tab.label}
+              className={`relative flex-1 max-w-[112px] h-full flex items-center justify-center rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'text-[#0866FF]'
+                  : 'text-[#65676B] dark:text-[#B0B3B8] hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]'
+              }`}
+            >
+              <Icon className="w-6 h-6" strokeWidth={active ? 2.4 : 1.9} />
+              {active && (
+                <span className="absolute bottom-0 inset-x-1 h-[3px] bg-[#0866FF] rounded-t-full" />
+              )}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* Right: Messenger, Notifications, Account Menu */}
+      <div className="flex items-center justify-end gap-2 md:w-[300px] shrink-0">
+        {/* Messenger Drawer Button */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label={t(language, 'messenger')}
+            onClick={() => setOpenMenu((m) => (m === 'messenger' ? null : 'messenger'))}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors relative ${
+              openMenu === 'messenger'
+                ? 'bg-[#E7F3FF] text-[#0866FF] dark:bg-[#0866FF]/20'
+                : 'bg-[#E4E6EB] dark:bg-[#3A3B3C] text-[#050505] dark:text-[#E4E6EB] hover:bg-[#D8DADF] dark:hover:bg-[#4E4F50]'
+            }`}
+          >
+            <MessageCircle className="w-5 h-5" />
+            {unreadMessageCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E41E3F] text-white text-[11px] font-bold flex items-center justify-center tabular-nums">
+                {unreadMessageCount}
+              </span>
+            )}
+          </button>
+
+          {openMenu === 'messenger' && (
+            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-xl p-2 z-50">
+              <div className="flex items-center justify-between px-2 py-1.5 border-b border-black/10 dark:border-white/10">
+                <h2 className="text-base font-bold text-[#050505] dark:text-[#E4E6EB]">
+                  {t(language, 'messenger')}
+                </h2>
+                <Link
+                  to="/messages"
+                  onClick={() => setOpenMenu(null)}
+                  className="text-xs font-semibold text-[#0866FF] hover:underline"
+                >
+                  Open full view
+                </Link>
+              </div>
+              <div className="max-h-80 overflow-y-auto divide-y divide-black/5 dark:divide-white/5 mt-1">
+                {conversations.length === 0 ? (
+                  <p className="text-sm text-[#65676B] dark:text-[#B0B3B8] py-6 text-center">
+                    No conversations yet.
+                  </p>
+                ) : (
+                  conversations.map((conv) => {
+                    const otherUid =
+                      conv.participants.find((id) => id !== profile?.uid) || conv.participants[0];
+                    const otherUser = usersById[otherUid];
+                    const name = otherUser?.name || conv.participantNames[otherUid] || 'User';
+                    const avatar = otherUser?.avatarFileId ?? conv.participantAvatars[otherUid];
+                    const isUnread = profile?.uid ? conv.unreadBy?.includes(profile.uid) : false;
+
+                    return (
+                      <button
+                        key={conv.id}
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          openChatWithUser(otherUid);
+                        }}
+                        className="w-full flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-left transition-colors"
+                      >
+                        <Avatar name={name} fileId={avatar} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-[#050505] dark:text-[#E4E6EB] truncate">
+                            {name}
+                          </p>
+                          <p
+                            className={`text-xs truncate ${
+                              isUnread
+                                ? 'font-bold text-[#0866FF]'
+                                : 'text-[#65676B] dark:text-[#B0B3B8]'
+                            }`}
+                          >
+                            {conv.lastMessage || 'Start chatting'}
+                          </p>
+                        </div>
+                        {isUnread && <span className="w-2.5 h-2.5 rounded-full bg-[#0866FF] shrink-0" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Notifications Bell Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label={t(language, 'notifications')}
+            onClick={() => setOpenMenu((m) => (m === 'notifications' ? null : 'notifications'))}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors relative ${
+              openMenu === 'notifications'
+                ? 'bg-[#E7F3FF] text-[#0866FF] dark:bg-[#0866FF]/20'
+                : 'bg-[#E4E6EB] dark:bg-[#3A3B3C] text-[#050505] dark:text-[#E4E6EB] hover:bg-[#D8DADF] dark:hover:bg-[#4E4F50]'
+            }`}
+          >
+            <Bell className="w-5 h-5" />
+            {unreadNotificationCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E41E3F] text-white text-[11px] font-bold flex items-center justify-center tabular-nums">
+                {unreadNotificationCount}
+              </span>
+            )}
+          </button>
+
+          {openMenu === 'notifications' && (
+            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-xl p-2 z-50">
+              <div className="flex items-center justify-between px-2 py-1.5 border-b border-black/10 dark:border-white/10">
+                <h2 className="text-base font-bold text-[#050505] dark:text-[#E4E6EB]">
+                  {t(language, 'notifications')}
+                </h2>
+                <Link
+                  to="/notifications"
+                  onClick={() => setOpenMenu(null)}
+                  className="text-xs font-semibold text-[#0866FF] hover:underline"
+                >
+                  See all
+                </Link>
+              </div>
+              <div className="max-h-80 overflow-y-auto mt-1 space-y-1">
+                {notifications.length === 0 ? (
+                  <p className="text-sm text-[#65676B] dark:text-[#B0B3B8] py-6 text-center">
+                    {t(language, 'noNotifications')}
+                  </p>
+                ) : (
+                  notifications.slice(0, 8).map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={async () => {
+                        if (!n.read) await markNotificationRead(n.id);
+                        setOpenMenu(null);
+                        if (n.targetType === 'user') navigate(`/profile/${n.targetId}`);
+                        else if (n.targetType === 'conversation') navigate('/messages');
+                        else navigate('/notifications');
+                      }}
+                      className={`w-full flex items-start gap-2.5 p-2 rounded-lg text-left transition-colors ${
+                        n.read
+                          ? 'hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]'
+                          : 'bg-[#E7F3FF]/60 dark:bg-[#0866FF]/15 hover:bg-[#E7F3FF]'
+                      }`}
+                    >
+                      <Avatar name={n.actorName} fileId={n.actorAvatarFileId} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs text-[#050505] dark:text-[#E4E6EB] leading-snug">
+                          {n.message}
+                        </p>
+                        <p className="text-[11px] text-[#0866FF] font-medium mt-0.5">
+                          {formatRelativeTime(
+                            typeof n.createdAt === 'number'
+                              ? n.createdAt
+                              : (n.createdAt as { seconds?: number })?.seconds
+                                ? ((n.createdAt as { seconds: number }).seconds * 1000)
+                                : 0,
+                            language
+                          )}
+                        </p>
+                      </div>
+                      {!n.read && <span className="w-2.5 h-2.5 rounded-full bg-[#0866FF] mt-1.5 shrink-0" />}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Account Profile Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Account menu"
+            onClick={() => setOpenMenu((m) => (m === 'account' ? null : 'account'))}
+            className="rounded-full focus:outline-none focus:ring-2 focus:ring-[#0866FF]"
+          >
+            <Avatar name={profile?.name} fileId={profile?.avatarFileId} size="md" />
+          </button>
+
+          {openMenu === 'account' && (
+            <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-xl p-2 z-50">
+              {profile && (
+                <Link
+                  to={`/profile/${profile.uid}`}
+                  onClick={() => setOpenMenu(null)}
+                  className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] border-b border-black/10 dark:border-white/10 mb-1"
+                >
+                  <Avatar name={profile.name} fileId={profile.avatarFileId} size="md" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] truncate">
+                      {profile.name}
+                    </p>
+                    <p className="text-xs text-[#65676B] dark:text-[#B0B3B8]">
+                      {t(language, 'profile')}
+                    </p>
+                  </div>
+                </Link>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <span className="flex items-center gap-2.5">
+                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                  {t(language, 'darkMode')}
+                </span>
+                <span className="text-xs font-semibold text-[#0866FF]">
+                  {theme === 'dark' ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Globe className="w-4 h-4" />
+                  {t(language, 'language')}
+                </span>
+                <span className="text-xs font-semibold text-[#0866FF]">
+                  {language === 'en' ? 'EN / বাংলা' : 'বাংলা / EN'}
+                </span>
+              </button>
+
+              <Link
+                to="/pages"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <Flag className="w-4 h-4 text-[#F59E0B]" />
+                {t(language, 'pages')}
+              </Link>
+
+              <Link
+                to="/saved"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <Bookmark className="w-4 h-4 text-[#9333EA]" />
+                {t(language, 'saved')}
+              </Link>
+
+              <Link
+                to="/memories"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <CalendarHeart className="w-4 h-4 text-[#0866FF]" />
+                {t(language, 'memories')}
+              </Link>
+
+              <Link
+                to="/settings"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <Settings className="w-4 h-4" />
+                {t(language, 'settings')}
+              </Link>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  setOpenMenu(null);
+                  await logout();
+                  navigate('/login');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#E41E3F]"
+              >
+                <LogOut className="w-4 h-4" />
+                {t(language, 'logout')}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
