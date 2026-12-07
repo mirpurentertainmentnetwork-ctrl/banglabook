@@ -1,8 +1,8 @@
 {
-  apiKey: "AIzaSyDh_YehjmkctTCteTcGAIegSEvrHUnJvwk",
-  authDomain: "gen-lang-client-0223915138.firebaseapp.com",
-  projectId: "gen-lang-client-0223915138",
-  storageBucket: "gen-lang-client-0223915138.firebasestorage.app",
-  messagingSenderId: "226408058997",
-  appId: "1:226408058997:web:35bccee2cd2c0ca969a83c"
+  "apiKey": "AIzaSyDh_YehjmkctTCteTcGAIegSEvrHUnJvwk",
+  "authDomain": "gen-lang-client-0223915138.firebaseapp.com",
+  "projectId": "gen-lang-client-0223915138",
+  "storageBucket": "gen-lang-client-0223915138.firebasestorage.app",
+  "messagingSenderId": "226408058997",
+  "appId": "1:226408058997:web:35bccee2cd2c0ca969a83c"
 }
