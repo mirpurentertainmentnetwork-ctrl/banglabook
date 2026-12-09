@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, ImagePlus, Plus, Trash2, Type, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Film, ImagePlus, Plus, Trash2, Type, X } from 'lucide-react';
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { deleteTelegramBackupMessages, uploadMediaFile } from '../services/api';
-import { createStory } from '../services/firestoreService';
+import { createStory, recordStoryView } from '../services/firestoreService';
 import type { Story } from '../types/banglabook';
 import { formatRelativeTime, getMediaUrl, isStoryActive, timestampToMs } from '../utils/banglabookLogic';
 import { t } from '../utils/i18n';
@@ -22,14 +22,15 @@ const STORY_BG_COLORS = [
 
 export function StoriesBar() {
   const { profile, authReady } = useAuth();
-  const { language } = useApp();
+  const { language, usersById } = useApp();
 
   const [stories, setStories] = useState<Story[]>([]);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [progress, setProgress] = useState(0);
+  const [showViewersDrawer, setShowViewersDrawer] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [storyMode, setStoryMode] = useState<'text' | 'image'>('text');
+  const [storyMode, setStoryMode] = useState<'text' | 'image' | 'video'>('text');
   const [storyText, setStoryText] = useState('');
   const [storyColor, setStoryColor] = useState(STORY_BG_COLORS[0]);
   const [storyFile, setStoryFile] = useState<File | null>(null);
@@ -51,16 +52,28 @@ export function StoriesBar() {
     return unsub;
   }, [authReady, profile]);
 
-  // Auto-advance active story viewer every 5 seconds
+  const activeStory = viewerIndex !== null ? stories[viewerIndex] : null;
+
+  // Record view whenever user opens a story
   useEffect(() => {
-    if (viewerIndex === null || stories.length === 0) return;
+    if (!activeStory || !profile) return;
+    if (!activeStory.viewers?.includes(profile.uid)) {
+      void recordStoryView(activeStory.id, profile.uid);
+    }
+  }, [activeStory, profile]);
+
+  // Auto-advance active story viewer (paused if viewers drawer is open; 12s for video, 5s for photo/text)
+  useEffect(() => {
+    if (viewerIndex === null || stories.length === 0 || showViewersDrawer) return;
+    const current = stories[viewerIndex];
+    const durationMs = current?.type === 'video' ? 12000 : 5000;
     setProgress(0);
     const start = Date.now();
     const timer = window.setInterval(() => {
       const elapsed = Date.now() - start;
-      const pct = Math.min(100, (elapsed / 5000) * 100);
+      const pct = Math.min(100, (elapsed / durationMs) * 100);
       setProgress(pct);
-      if (elapsed >= 5000) {
+      if (elapsed >= durationMs) {
         if (viewerIndex + 1 < stories.length) {
           setViewerIndex(viewerIndex + 1);
         } else {
@@ -69,7 +82,7 @@ export function StoriesBar() {
       }
     }, 50);
     return () => window.clearInterval(timer);
-  }, [viewerIndex, stories.length]);
+  }, [viewerIndex, stories, showViewersDrawer]);
 
   async function handleCreateStory(e: React.FormEvent) {
     e.preventDefault();
@@ -80,8 +93,8 @@ export function StoriesBar() {
       setError('Write something for your story.');
       return;
     }
-    if (storyMode === 'image' && !storyFile) {
-      setError('Select an image for your photo story.');
+    if ((storyMode === 'image' || storyMode === 'video') && !storyFile) {
+      setError(`Select a ${storyMode} for your story.`);
       return;
     }
 
@@ -89,7 +102,7 @@ export function StoriesBar() {
     try {
       let mediaFileId: string | undefined;
       let telegramMessageId: number | undefined;
-      if (storyMode === 'image' && storyFile) {
+      if ((storyMode === 'image' || storyMode === 'video') && storyFile) {
         const uploaded = await uploadMediaFile(storyFile, 'story');
         mediaFileId = uploaded.fileId;
         telegramMessageId = uploaded.telegramMessageId;
@@ -121,12 +134,13 @@ export function StoriesBar() {
         await deleteTelegramBackupMessages([story.telegramMessageId]);
       }
       setViewerIndex(null);
+      setShowViewersDrawer(false);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `stories/${story.id}`);
     }
   }
 
-  const activeStory = viewerIndex !== null ? stories[viewerIndex] : null;
+  const viewerIds = activeStory?.viewers || [];
 
   return (
     <section aria-label={t(language, 'stories')} className="mb-4">
@@ -166,7 +180,10 @@ export function StoriesBar() {
           <button
             key={story.id}
             type="button"
-            onClick={() => setViewerIndex(idx)}
+            onClick={() => {
+              setShowViewersDrawer(false);
+              setViewerIndex(idx);
+            }}
             style={{ backgroundColor: story.type === 'text' ? story.bgColor : '#18191A' }}
             className="w-28 sm:w-32 h-48 rounded-xl relative overflow-hidden shrink-0 border border-black/10 dark:border-white/10 shadow-xs group text-left"
           >
@@ -176,6 +193,14 @@ export function StoriesBar() {
                 alt={story.authorName}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+              />
+            ) : story.type === 'video' && story.mediaFileId ? (
+              <video
+                src={getMediaUrl(story.mediaFileId)}
+                muted
+                playsInline
+                preload="metadata"
+                className="w-full h-full object-cover"
               />
             ) : (
               <div className="w-full h-full p-2.5 flex items-center justify-center text-center">
@@ -217,30 +242,51 @@ export function StoriesBar() {
             </div>
 
             <form onSubmit={handleCreateStory} className="p-4 space-y-4">
-              <div className="flex gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setStoryMode('text')}
-                  className={`flex-1 py-2 px-3 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 border ${
+                  onClick={() => {
+                    setStoryMode('text');
+                    setStoryFile(null);
+                  }}
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
                     storyMode === 'text'
                       ? 'bg-[#E7F3FF] text-[#0866FF] border-[#0866FF]/30 dark:bg-[#0866FF]/20'
                       : 'border-black/10 dark:border-white/10 text-[#65676B] dark:text-[#B0B3B8]'
                   }`}
                 >
                   <Type className="w-4 h-4" />
-                  Text Story
+                  {t(language, 'textStory')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStoryMode('image')}
-                  className={`flex-1 py-2 px-3 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 border ${
+                  onClick={() => {
+                    setStoryMode('image');
+                    setStoryFile(null);
+                  }}
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
                     storyMode === 'image'
                       ? 'bg-[#E7F3FF] text-[#0866FF] border-[#0866FF]/30 dark:bg-[#0866FF]/20'
                       : 'border-black/10 dark:border-white/10 text-[#65676B] dark:text-[#B0B3B8]'
                   }`}
                 >
                   <ImagePlus className="w-4 h-4" />
-                  Photo Story
+                  {t(language, 'photoStory')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStoryMode('video');
+                    setStoryFile(null);
+                  }}
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
+                    storyMode === 'video'
+                      ? 'bg-[#E7F3FF] text-[#0866FF] border-[#0866FF]/30 dark:bg-[#0866FF]/20'
+                      : 'border-black/10 dark:border-white/10 text-[#65676B] dark:text-[#B0B3B8]'
+                  }`}
+                >
+                  <Film className="w-4 h-4" />
+                  {t(language, 'videoStory')}
                 </button>
               </div>
 
@@ -276,13 +322,21 @@ export function StoriesBar() {
               ) : (
                 <div className="space-y-3">
                   <label className="block border-2 border-dashed border-black/15 dark:border-white/15 rounded-xl p-6 text-center cursor-pointer hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] transition-colors">
-                    <ImagePlus className="w-8 h-8 mx-auto text-[#0866FF] mb-2" />
+                    {storyMode === 'video' ? (
+                      <Film className="w-8 h-8 mx-auto text-[#0866FF] mb-2" />
+                    ) : (
+                      <ImagePlus className="w-8 h-8 mx-auto text-[#0866FF] mb-2" />
+                    )}
                     <span className="text-sm font-medium text-[#050505] dark:text-[#E4E6EB]">
-                      {storyFile ? storyFile.name : 'Choose a photo to upload to Telegram storage'}
+                      {storyFile
+                        ? storyFile.name
+                        : storyMode === 'video'
+                          ? 'Choose a video for Telegram Vault'
+                          : 'Choose a photo to upload to Telegram Vault'}
                     </span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept={storyMode === 'video' ? 'video/mp4,video/webm,video/quicktime' : 'image/*'}
                       className="sr-only"
                       onChange={(e) => setStoryFile(e.target.files?.[0] || null)}
                     />
@@ -336,7 +390,10 @@ export function StoriesBar() {
           <button
             type="button"
             aria-label="Close story viewer"
-            onClick={() => setViewerIndex(null)}
+            onClick={() => {
+              setViewerIndex(null);
+              setShowViewersDrawer(false);
+            }}
             className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
           >
             <X className="w-5 h-5" />
@@ -346,7 +403,10 @@ export function StoriesBar() {
             <button
               type="button"
               aria-label="Previous story"
-              onClick={() => setViewerIndex(viewerIndex - 1)}
+              onClick={() => {
+                setShowViewersDrawer(false);
+                setViewerIndex(viewerIndex - 1);
+              }}
               className="hidden sm:flex w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white items-center justify-center mr-4"
             >
               <ChevronLeft className="w-6 h-6" />
@@ -393,16 +453,27 @@ export function StoriesBar() {
                   </p>
                 </div>
               </div>
-              {activeStory.authorId === profile?.uid && (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  aria-label="Delete story"
-                  onClick={() => handleDeleteStory(activeStory)}
-                  className="p-2 rounded-full bg-black/40 text-white hover:bg-black/60"
+                  aria-label="View story viewers"
+                  onClick={() => setShowViewersDrawer((o) => !o)}
+                  className="px-2.5 py-1.5 rounded-full bg-black/45 text-white text-xs font-semibold flex items-center gap-1 hover:bg-black/65"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Eye className="w-3.5 h-3.5" />
+                  <span className="tabular-nums">{viewerIds.length}</span>
                 </button>
-              )}
+                {activeStory.authorId === profile?.uid && (
+                  <button
+                    type="button"
+                    aria-label="Delete story"
+                    onClick={() => handleDeleteStory(activeStory)}
+                    className="p-2 rounded-full bg-black/45 text-white hover:bg-black/65"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {activeStory.type === 'image' && activeStory.mediaFileId ? (
@@ -419,9 +490,60 @@ export function StoriesBar() {
                   </p>
                 )}
               </div>
+            ) : activeStory.type === 'video' && activeStory.mediaFileId ? (
+              <div className="w-full h-full relative flex items-center justify-center bg-black">
+                <video
+                  src={getMediaUrl(activeStory.mediaFileId)}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full h-full object-contain"
+                />
+                {activeStory.text && (
+                  <p className="absolute bottom-14 inset-x-4 text-center text-white text-sm font-medium bg-black/55 px-3 py-1.5 rounded-lg pointer-events-none">
+                    {activeStory.text}
+                  </p>
+                )}
+              </div>
             ) : (
               <div className="w-full h-full p-6 flex items-center justify-center text-center">
                 <p className="text-white text-xl font-bold leading-relaxed">{activeStory.text}</p>
+              </div>
+            )}
+
+            {/* Story Viewers Drawer */}
+            {showViewersDrawer && (
+              <div className="absolute inset-x-0 bottom-0 z-30 bg-[#242526] text-white rounded-t-2xl p-4 max-h-[55%] overflow-y-auto border-t border-white/10">
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="text-sm font-bold flex items-center gap-1.5">
+                    <Eye className="w-4 h-4 text-[#0866FF]" />
+                    {t(language, 'viewers')} ({viewerIds.length})
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowViewersDrawer(false)}
+                    className="p-1 rounded-full hover:bg-white/10"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {viewerIds.length === 0 ? (
+                  <p className="text-xs text-white/70 py-3">No viewers yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {viewerIds.map((vid) => {
+                      const u = usersById[vid];
+                      return (
+                        <div key={vid} className="flex items-center gap-2.5">
+                          <Avatar name={u?.name || 'User'} fileId={u?.avatarFileId} size="sm" />
+                          <span className="text-xs font-semibold truncate">
+                            {u?.name || 'Banglabook Member'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -430,7 +552,10 @@ export function StoriesBar() {
             <button
               type="button"
               aria-label="Next story"
-              onClick={() => setViewerIndex(viewerIndex + 1)}
+              onClick={() => {
+                setShowViewersDrawer(false);
+                setViewerIndex(viewerIndex + 1);
+              }}
               className="hidden sm:flex w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white items-center justify-center ml-4"
             >
               <ChevronRight className="w-6 h-6" />

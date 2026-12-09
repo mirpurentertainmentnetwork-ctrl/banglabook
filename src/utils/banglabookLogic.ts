@@ -2,8 +2,10 @@ import type {
   AudienceType,
   LanguageCode,
   Post,
+  PostPoll,
   ReactionCounts,
   ReactionType,
+  RecentAccountRecord,
   Story,
 } from '../types/banglabook';
 
@@ -232,8 +234,7 @@ export function getInitials(name: string | undefined): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
-export const ALLOWED_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
+export const ALLOWED_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'];
 
 export function validateVideoUpload(input: {
   file: { size: number; type: string; name?: string } | null;
@@ -242,16 +243,16 @@ export function validateVideoUpload(input: {
   caption: string;
 }): { valid: boolean; error?: string } {
   if (!input.file) {
-    return { valid: false, error: 'Please select an MP4 or WebM video file.' };
+    return { valid: false, error: 'Please select an MP4, WebM, or MOV video file.' };
   }
   const mime = (input.file.type || '').toLowerCase();
   const ext = (input.file.name || '').toLowerCase();
-  const extOk = ext.endsWith('.mp4') || ext.endsWith('.webm') || ext.endsWith('.mov');
+  const extOk = ext.endsWith('.mp4') || ext.endsWith('.webm') || ext.endsWith('.mov') || ext.endsWith('.mkv');
   if (!ALLOWED_VIDEO_MIME_TYPES.includes(mime) && !extOk) {
-    return { valid: false, error: 'Only MP4, WebM, or MOV video files are supported.' };
+    return { valid: false, error: 'Only MP4, WebM, MOV, or MKV video files are supported.' };
   }
-  if (input.file.size <= 0 || input.file.size > MAX_VIDEO_BYTES) {
-    return { valid: false, error: 'Video file must be 50 MB or smaller.' };
+  if (input.file.size <= 0) {
+    return { valid: false, error: 'Selected video file appears to be empty.' };
   }
   if (input.kind === 'watch' && !input.title.trim()) {
     return { valid: false, error: 'Please add a title for your Watch video.' };
@@ -325,9 +326,21 @@ export const MARKETPLACE_CATEGORIES = [
   'Vehicles',
   'Electronics',
   'Property Rentals',
-  'Clothing',
+  'Clothing & Accessories',
   'Furniture',
+  'Free Stuff',
   'Classifieds',
+] as const;
+
+export const BANGLADESH_LOCATIONS = [
+  'Dhaka',
+  'Chattogram',
+  'Sylhet',
+  'Rajshahi',
+  'Khulna',
+  'Barishal',
+  'Rangpur',
+  'Mymensingh',
 ] as const;
 
 export const LISTING_CONDITIONS = [
@@ -369,7 +382,12 @@ export function filterAndSortListings<
   const locQ = (options.locationQuery || '').trim().toLowerCase();
 
   const filtered = listings.filter((item) => {
-    if (options.category !== 'All' && item.category !== options.category) return false;
+    if (options.category !== 'All') {
+      const matchesCategory =
+        item.category === options.category ||
+        (options.category === 'Clothing & Accessories' && item.category === 'Clothing');
+      if (!matchesCategory) return false;
+    }
     if (typeof options.minPrice === 'number' && Number.isFinite(options.minPrice) && item.price < options.minPrice) {
       return false;
     }
@@ -472,4 +490,105 @@ export function classifyUserMemories<
 
   return { onThisDay, highlights };
 }
+
+export const ADMIN_EMAIL = 'mirpurentertainmentnetwork@gmail.com';
+export const VANISH_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+export function isBanglabookAdminEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+export function extractFirstHttpUrl(text: string): string | null {
+  if (!text) return null;
+  const match = text.match(/https?:\/\/[^\s<>"'`)\]]+/i);
+  if (!match) return null;
+  const cleaned = match[0].replace(/[.,!?;:]+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function validatePollInput(
+  question: string,
+  options: string[]
+): { valid: boolean; error?: string; cleanOptions: string[] } {
+  const q = question.trim();
+  const cleanOptions = options.map((o) => o.trim()).filter(Boolean);
+  if (!q) {
+    return { valid: false, error: 'Poll question is required.', cleanOptions };
+  }
+  if (q.length > 200) {
+    return { valid: false, error: 'Poll question cannot exceed 200 characters.', cleanOptions };
+  }
+  if (cleanOptions.length < 2 || cleanOptions.length > 4) {
+    return { valid: false, error: 'Polls require between 2 and 4 options.', cleanOptions };
+  }
+  return { valid: true, cleanOptions };
+}
+
+export function applyPollVote(poll: PostPoll, uid: string, optionId: string, nowMs = Date.now()): PostPoll {
+  if (poll.expiresAtMs && nowMs > poll.expiresAtMs) {
+    return poll;
+  }
+  const previousOptionId = poll.votesByUid?.[uid];
+  if (previousOptionId === optionId) {
+    return poll;
+  }
+  const nextVotesByUid: Record<string, string> = { ...(poll.votesByUid || {}), [uid]: optionId };
+  const nextVotedUids = poll.votedUids.includes(uid) ? [...poll.votedUids] : [...poll.votedUids, uid].slice(0, 500);
+  const nextOptions = poll.options.map((opt) => {
+    let votes = opt.votes || 0;
+    if (opt.id === previousOptionId && votes > 0) votes -= 1;
+    if (opt.id === optionId) votes += 1;
+    return { ...opt, votes };
+  });
+  return {
+    ...poll,
+    options: nextOptions,
+    votedUids: nextVotedUids,
+    votesByUid: nextVotesByUid,
+  };
+}
+
+export function isMessageVanished(
+  msg: { readAtMs?: number; deletedForEveryone?: boolean },
+  vanishMode?: boolean,
+  nowMs = Date.now()
+): boolean {
+  if (!vanishMode) return false;
+  if (!msg.readAtMs || msg.readAtMs <= 0) return false;
+  return nowMs - msg.readAtMs >= VANISH_LIFETIME_MS;
+}
+
+export function isPostPublishedNow(
+  post: { scheduledAtMs?: number; authorId: string },
+  viewerUid?: string | null,
+  nowMs = Date.now()
+): boolean {
+  if (!post.scheduledAtMs || post.scheduledAtMs <= 0) return true;
+  if (viewerUid && post.authorId === viewerUid) return true;
+  return nowMs >= post.scheduledAtMs;
+}
+
+export function upsertRecentAccount(
+  list: RecentAccountRecord[],
+  next: RecentAccountRecord
+): RecentAccountRecord[] {
+  const safeNext: RecentAccountRecord = {
+    uid: next.uid,
+    email: next.email,
+    name: next.name,
+    avatarFileId: next.avatarFileId,
+    lastSignedInMs: next.lastSignedInMs,
+  };
+  const filtered = list.filter((item) => item.uid !== safeNext.uid && item.email !== safeNext.email);
+  return [safeNext, ...filtered].slice(0, 5);
+}
+
 

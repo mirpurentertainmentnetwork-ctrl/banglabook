@@ -20,6 +20,8 @@
         "language": { "type": "string", "enum": ["en", "bn"] },
         "theme": { "type": "string", "enum": ["light", "dark"] },
         "visibility": { "type": "string", "enum": ["public"] },
+        "isVerified": { "type": "boolean" },
+        "starBalance": { "type": "number" },
         "lastActiveAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -62,11 +64,15 @@
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "authorAvatarFileId": { "type": "string", "maxLength": 256 },
+        "authorVerified": { "type": "boolean" },
         "text": { "type": "string", "maxLength": 5000 },
         "media": { "type": "array", "description": "Up to 10 media objects backed by Telegram file_ids." },
         "hasVideo": { "type": "boolean" },
         "feeling": { "type": "string", "maxLength": 80 },
         "audience": { "type": "string", "enum": ["Public", "Friends", "Only Me"] },
+        "poll": { "type": "object" },
+        "linkPreview": { "type": "object" },
+        "scheduledAtMs": { "type": "number" },
         "sharedPostId": { "type": "string", "maxLength": 128 },
         "sharedPostAuthorName": { "type": "string", "maxLength": 100 },
         "sharedPostText": { "type": "string", "maxLength": 1000 },
@@ -105,6 +111,7 @@
         "authorAvatarFileId": { "type": "string", "maxLength": 256 },
         "text": { "type": "string", "maxLength": 2000 },
         "imageFileId": { "type": "string", "maxLength": 256 },
+        "stickerId": { "type": "string", "maxLength": 64 },
         "parentCommentId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -112,18 +119,19 @@
     },
     "Story": {
       "title": "Story",
-      "description": "24-hour expiring photo or text story backed by Telegram.",
+      "description": "24-hour expiring photo, video, or text story backed by Telegram.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "authorAvatarFileId": { "type": "string", "maxLength": 256 },
-        "type": { "type": "string", "enum": ["image", "text"] },
+        "type": { "type": "string", "enum": ["image", "video", "text"] },
         "text": { "type": "string", "maxLength": 400 },
         "bgColor": { "type": "string", "maxLength": 40 },
         "mediaFileId": { "type": "string", "maxLength": 256 },
         "telegramMessageId": { "type": "number" },
+        "viewers": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "authorId", "authorName", "type", "text", "bgColor", "createdAt"]
@@ -142,6 +150,12 @@
         "lastSenderId": { "type": "string", "maxLength": 128 },
         "unreadBy": { "type": "array" },
         "typingBy": { "type": "object" },
+        "themeColor": { "type": "string", "maxLength": 40 },
+        "quickEmoji": { "type": "string", "maxLength": 16 },
+        "nicknames": { "type": "object" },
+        "vanishMode": { "type": "boolean" },
+        "pinnedMessageId": { "type": "string", "maxLength": 128 },
+        "pinnedMessageText": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -158,6 +172,15 @@
         "mediaFileId": { "type": "string", "maxLength": 256 },
         "mediaType": { "type": "string", "enum": ["", "image", "video", "audio"] },
         "telegramMessageId": { "type": "number" },
+        "stickerId": { "type": "string", "maxLength": 64 },
+        "isVideoNote": { "type": "boolean" },
+        "audioDurationSec": { "type": "number" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToText": { "type": "string", "maxLength": 500 },
+        "replyToSenderId": { "type": "string", "maxLength": 128 },
+        "forwardedFrom": { "type": "string", "maxLength": 100 },
+        "deletedForEveryone": { "type": "boolean" },
+        "readAtMs": { "type": "number" },
         "readBy": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -173,9 +196,9 @@
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "actorAvatarFileId": { "type": "string", "maxLength": 256 },
-        "type": { "type": "string", "enum": ["friend_request", "friend_accept", "reaction", "comment", "share", "message"] },
+        "type": { "type": "string", "enum": ["friend_request", "friend_accept", "reaction", "comment", "share", "message", "call", "stars", "verified", "live"] },
         "targetId": { "type": "string", "maxLength": 260 },
-        "targetType": { "type": "string", "enum": ["post", "user", "conversation"] },
+        "targetType": { "type": "string", "enum": ["post", "user", "conversation", "call", "live", "room", "profile"] },
         "message": { "type": "string", "maxLength": 300 },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -251,6 +274,7 @@
         "authorAvatarFileId": { "type": "string", "maxLength": 256 },
         "text": { "type": "string", "maxLength": 5000 },
         "media": { "type": "array" },
+        "poll": { "type": "object" },
         "status": { "type": "string", "enum": ["approved", "pending"] },
         "telegramBackupMessageId": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -299,6 +323,7 @@
         "coverFileId": { "type": "string", "maxLength": 256 },
         "coverTelegramMessageId": { "type": "number" },
         "followerCount": { "type": "number" },
+        "isVerified": { "type": "boolean" },
         "visibility": { "type": "string", "enum": ["public"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -418,6 +443,131 @@
         "savedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["videoId", "savedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "1-on-1 Agora audio/video call signaling record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "calleeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "participants": { "type": "array" },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"] },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "callerId", "callerName", "calleeId", "calleeName", "participants", "channelName", "callType", "status", "durationSec", "createdAt", "updatedAt"]
+    },
+    "RoomItem": {
+      "title": "RoomItem",
+      "description": "Multi-person Agora video/audio room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "topic": { "type": "string", "maxLength": 200 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "roomType": { "type": "string", "enum": ["video", "audio"] },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "participantCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostId", "hostName", "title", "topic", "channelName", "roomType", "status", "participantCount", "createdAt", "updatedAt"]
+    },
+    "LiveStreamItem": {
+      "title": "LiveStreamItem",
+      "description": "Facebook Live Agora broadcast.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["live", "ended"] },
+        "viewerCount": { "type": "number" },
+        "starCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostId", "hostName", "title", "channelName", "status", "viewerCount", "starCount", "createdAt", "updatedAt"]
+    },
+    "AudioRoomItem": {
+      "title": "AudioRoomItem",
+      "description": "Live Audio Room with Stage Speakers and Audience.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "topic": { "type": "string", "maxLength": 200 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["live", "ended"] },
+        "speakerCount": { "type": "number" },
+        "listenerCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostId", "hostName", "title", "topic", "channelName", "status", "speakerCount", "listenerCount", "createdAt", "updatedAt"]
+    },
+    "StoryHighlight": {
+      "title": "StoryHighlight",
+      "description": "Pinned Story Highlights album shown on a user profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "storyIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "storyIds", "createdAt", "updatedAt"]
+    },
+    "StarTransaction": {
+      "title": "StarTransaction",
+      "description": "Banglabook Stars creator tipping ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetType": { "type": "string", "enum": ["live", "reel", "post"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "senderName", "recipientId", "recipientName", "targetType", "targetId", "amount", "createdAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "User or Page verified blue badge application.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetType": { "type": "string", "enum": ["user", "page"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "targetType", "targetId", "category", "reason", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -520,6 +670,34 @@
     "/video_interactions/{videoId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/VideoComment" },
       "description": "Comments on videos and reels."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "1-on-1 Agora call signaling sessions."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/RoomItem" },
+      "description": "Group audio/video rooms."
+    },
+    "/live_streams/{streamId}": {
+      "schema": { "$ref": "#/entities/LiveStreamItem" },
+      "description": "Facebook Live broadcasts."
+    },
+    "/audio_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/AudioRoomItem" },
+      "description": "Live Audio Rooms with stage speakers and audience."
+    },
+    "/users/{userId}/highlights/{highlightId}": {
+      "schema": { "$ref": "#/entities/StoryHighlight" },
+      "description": "Story Highlights albums shown on user profiles."
+    },
+    "/star_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/StarTransaction" },
+      "description": "Banglabook Stars creator tipping transactions."
+    },
+    "/verification_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Blue badge verification requests."
     }
   }
 }

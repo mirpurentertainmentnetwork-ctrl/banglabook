@@ -66,7 +66,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return saved === 'bn' ? 'bn' : 'en';
   });
 
-  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>(() => {
+    try {
+      const raw = localStorage.getItem('bb_cached_users');
+      const parsed = raw ? (JSON.parse(raw) as UserProfile[]) : [];
+      const recentRaw = localStorage.getItem('bb_recent_accounts');
+      const recent = recentRaw ? (JSON.parse(recentRaw) as Array<{ uid: string; name: string; avatarFileId?: string }>) : [];
+      const userMap = new Map<string, UserProfile>();
+      for (const u of parsed) {
+        if (u.uid) userMap.set(u.uid, u);
+      }
+      for (const r of recent) {
+        if (r.uid && !userMap.has(r.uid)) {
+          userMap.set(r.uid, {
+            uid: r.uid,
+            name: r.name,
+            nameLower: r.name.toLowerCase(),
+            username: r.name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 24),
+            avatarFileId: r.avatarFileId || '',
+            visibility: 'public',
+          });
+        }
+      }
+      return Array.from(userMap.values());
+    } catch {
+      return [];
+    }
+  });
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -75,6 +101,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [openChatUserIds, setOpenChatUserIds] = useState<string[]>([]);
   const [minimizedChatIds, setMinimizedChatIds] = useState<string[]>([]);
   const [chatDrafts, setChatDrafts] = useState<Record<string, ChatDraft>>({});
+
+  // Ensure current user profile is always included in allUsers for immediate search and profile views
+  useEffect(() => {
+    if (!profile) return;
+    setAllUsers((prev) => {
+      const idx = prev.findIndex((u) => u.uid === profile.uid);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], ...profile };
+        return next;
+      }
+      return [profile, ...prev];
+    });
+  }, [profile]);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -113,71 +153,97 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Subscribe to public users, friendships, notifications, conversations, and saved items once signed in
   useEffect(() => {
     if (!authReady || !uid) {
-      setAllUsers([]);
-      setFriendships([]);
-      setNotifications([]);
-      setConversations([]);
-      setSavedItems([]);
-      setOpenChatUserIds([]);
-      setChatDrafts({});
       return;
     }
 
-    const unsubUsers = onSnapshot(
-      query(collection(db, 'users'), where('visibility', '==', 'public'), limit(100)),
-      (snap) => {
-        setAllUsers(snap.docs.map((d) => d.data() as UserProfile));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-    );
+    let unsubUsers: (() => void) | undefined;
+    try {
+      unsubUsers = onSnapshot(
+        query(collection(db, 'users'), where('visibility', '==', 'public'), limit(100)),
+        (snap) => {
+          const fetched = snap.docs.map((d) => d.data() as UserProfile);
+          if (fetched.length > 0) {
+            setAllUsers(fetched);
+            try {
+              localStorage.setItem('bb_cached_users', JSON.stringify(fetched));
+            } catch {}
+          }
+        },
+        (err) => {
+          console.warn('Real-time users list offline, using cached directory:', err);
+        }
+      );
+    } catch {
+      // offline mode
+    }
 
-    const unsubFriends = onSnapshot(
-      query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(200)),
-      (snap) => {
-        setFriendships(snap.docs.map((d) => d.data() as Friendship));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'friendships')
-    );
+    let unsubFriends: (() => void) | undefined;
+    try {
+      unsubFriends = onSnapshot(
+        query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(200)),
+        (snap) => {
+          setFriendships(snap.docs.map((d) => d.data() as Friendship));
+        },
+        (err) => {
+          console.warn('Friendships listener offline:', err);
+        }
+      );
+    } catch {}
 
-    const unsubNotifs = onSnapshot(
-      query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(50)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => d.data() as NotificationItem)
-          .sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
-        setNotifications(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
-    );
+    let unsubNotifs: (() => void) | undefined;
+    try {
+      unsubNotifs = onSnapshot(
+        query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(50)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as NotificationItem)
+            .sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
+          setNotifications(list);
+        },
+        (err) => {
+          console.warn('Notifications listener offline:', err);
+        }
+      );
+    } catch {}
 
-    const unsubConvs = onSnapshot(
-      query(collection(db, 'conversations'), where('participants', 'array-contains', uid), limit(50)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => d.data() as Conversation)
-          .sort((a, b) => timestampToMs(b.updatedAt) - timestampToMs(a.updatedAt));
-        setConversations(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'conversations')
-    );
+    let unsubConvs: (() => void) | undefined;
+    try {
+      unsubConvs = onSnapshot(
+        query(collection(db, 'conversations'), where('participants', 'array-contains', uid), limit(50)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as Conversation)
+            .sort((a, b) => timestampToMs(b.updatedAt) - timestampToMs(a.updatedAt));
+          setConversations(list);
+        },
+        (err) => {
+          console.warn('Conversations listener offline:', err);
+        }
+      );
+    } catch {}
 
-    const unsubSaved = onSnapshot(
-      query(collection(db, 'users', uid, 'saved_items'), limit(200)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => d.data() as SavedItem)
-          .sort((a, b) => timestampToMs(b.savedAt) - timestampToMs(a.savedAt));
-        setSavedItems(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/saved_items`)
-    );
+    let unsubSaved: (() => void) | undefined;
+    try {
+      unsubSaved = onSnapshot(
+        query(collection(db, 'users', uid, 'saved_items'), limit(200)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as SavedItem)
+            .sort((a, b) => timestampToMs(b.savedAt) - timestampToMs(a.savedAt));
+          setSavedItems(list);
+        },
+        (err) => {
+          console.warn('Saved items listener offline:', err);
+        }
+      );
+    } catch {}
 
     return () => {
-      unsubUsers();
-      unsubFriends();
-      unsubNotifs();
-      unsubConvs();
-      unsubSaved();
+      unsubUsers?.();
+      unsubFriends?.();
+      unsubNotifs?.();
+      unsubConvs?.();
+      unsubSaved?.();
     };
   }, [authReady, uid]);
 

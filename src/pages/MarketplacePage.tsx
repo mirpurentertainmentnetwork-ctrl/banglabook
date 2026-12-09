@@ -28,6 +28,7 @@ import {
 } from '../services/firestoreService';
 import type { Listing, ListingCondition, MarketplaceListing, MediaAttachment } from '../types/banglabook';
 import {
+  BANGLADESH_LOCATIONS,
   buildListingMessageDraft,
   filterAndSortListings,
   formatListingPrice,
@@ -351,6 +352,22 @@ export function MarketplacePage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <select
+            aria-label="Filter by Bangladesh location"
+            value={
+              BANGLADESH_LOCATIONS.find((l) => l.toLowerCase() === locationFilter.toLowerCase()) || ''
+            }
+            onChange={(e) => setLocationFilter(e.target.value)}
+            className="h-9 px-3 rounded-lg bg-white dark:bg-[#242526] border border-black/10 dark:border-white/10 text-xs font-semibold text-[#050505] dark:text-[#E4E6EB] focus:outline-none"
+          >
+            <option value="">{t(language, 'allLocations')}</option>
+            {BANGLADESH_LOCATIONS.map((loc) => (
+              <option key={loc} value={loc}>
+                {loc}
+              </option>
+            ))}
+          </select>
+
           <label htmlFor="mp-sort" className="text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8]">
             Sort:
           </label>
@@ -844,12 +861,18 @@ export function MarketplacePage() {
                 </label>
                 <input
                   type="text"
+                  list="bd-locations"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   placeholder="e.g., Dhanmondi, Dhaka"
                   required
                   className="w-full px-3 py-2 rounded-lg bg-[#F0F2F5] dark:bg-[#3A3B3C] text-sm text-[#050505] dark:text-[#E4E6EB] focus:outline-none"
                 />
+                <datalist id="bd-locations">
+                  {BANGLADESH_LOCATIONS.map((loc) => (
+                    <option key={loc} value={`${loc}, Bangladesh`} />
+                  ))}
+                </datalist>
               </div>
 
               <div>

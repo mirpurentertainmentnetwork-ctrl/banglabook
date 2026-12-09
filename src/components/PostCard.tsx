@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bookmark,
+  CalendarClock,
   Edit2,
   Globe,
   ImagePlus,
@@ -10,6 +11,7 @@ import {
   MoreHorizontal,
   Send,
   Share2,
+  Smile,
   ThumbsUp,
   Trash2,
   Users,
@@ -28,6 +30,7 @@ import {
   editPostText,
   togglePostReaction,
   toggleSavedItem,
+  voteOnPostPoll,
 } from '../services/firestoreService';
 import type { Post, PostComment, PostReaction, ReactionType } from '../types/banglabook';
 import {
@@ -37,8 +40,13 @@ import {
   REACTION_META,
   timestampToMs,
 } from '../utils/banglabookLogic';
+import { findStickerById } from '../utils/stickers';
 import { t } from '../utils/i18n';
 import { Avatar } from './Avatar';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { PollCard } from './PollCard';
+import { StickerPicker } from './StickerPicker';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface PostCardProps {
   post: Post;
@@ -65,6 +73,7 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
   const [comments, setComments] = useState<PostComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [commentImage, setCommentImage] = useState<File | null>(null);
+  const [commentStickerOpen, setCommentStickerOpen] = useState(false);
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [sendingComment, setSendingComment] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -194,6 +203,24 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
     }
   }
 
+  async function handleSendStickerComment(stickerId: string) {
+    if (!profile || sendingComment) return;
+    setSendingComment(true);
+    try {
+      await addPostComment({
+        post,
+        author: profile,
+        text: '',
+        stickerId,
+        parentCommentId: replyToId || undefined,
+      });
+      setReplyToId(null);
+      setCommentStickerOpen(false);
+    } finally {
+      setSendingComment(false);
+    }
+  }
+
   async function handleShareToFeed() {
     if (!profile || sharing) return;
     setSharing(true);
@@ -235,6 +262,7 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
               >
                 {authorName}
               </Link>
+              {(author?.isVerified || post.authorVerified) && <VerifiedBadge />}
               {post.feeling && (
                 <span className="text-[#65676B] dark:text-[#B0B3B8]">
                   is feeling {post.feeling}
@@ -249,6 +277,12 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
                 {post.audience === 'Friends' && <Users className="w-3.5 h-3.5" />}
                 {post.audience === 'Only Me' && <Lock className="w-3.5 h-3.5" />}
               </span>
+              {post.scheduledAtMs && Date.now() < post.scheduledAtMs && (
+                <span className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-300 font-semibold text-[11px]">
+                  <CalendarClock className="w-3 h-3" />
+                  <span>Scheduled: {new Date(post.scheduledAtMs).toLocaleString()}</span>
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -336,11 +370,30 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
           </div>
         </form>
       ) : (
-        post.text && (
-          <p className="px-4 pb-3 text-[15px] leading-relaxed text-[#050505] dark:text-[#E4E6EB] whitespace-pre-wrap break-words">
-            {post.text}
-          </p>
-        )
+        <>
+          {post.text && (
+            <p className="px-4 pb-3 text-[15px] leading-relaxed text-[#050505] dark:text-[#E4E6EB] whitespace-pre-wrap break-words">
+              {post.text}
+            </p>
+          )}
+          {(post.linkPreview || post.text) && (
+            <div className="px-4 pb-3">
+              <LinkPreviewCard preview={post.linkPreview} textToScan={post.text} />
+            </div>
+          )}
+          {post.poll && profile && (
+            <div className="px-4 pb-3">
+              <PollCard
+                poll={post.poll}
+                currentUid={profile.uid}
+                onVote={async (optionId) => {
+                  const updated = await voteOnPostPoll(post, profile.uid, optionId);
+                  if (updated) onUpdated?.({ ...post, poll: updated });
+                }}
+              />
+            </div>
+          )}
+        </>
       )}
 
       {/* Shared Post Preview */}
@@ -554,6 +607,16 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
                           {c.text}
                         </p>
                       )}
+                      {(() => {
+                        const stk = findStickerById(c.stickerId);
+                        if (!stk) return null;
+                        return (
+                          <div className={`mt-1 inline-flex flex-col items-center px-4 py-2 rounded-xl bg-gradient-to-br ${stk.bg} text-white shadow-sm`}>
+                            <span className="text-2xl">{stk.emoji}</span>
+                            <span className="text-[11px] font-bold">{stk.text}</span>
+                          </div>
+                        );
+                      })()}
                       {c.imageFileId && (
                         <img
                           src={getMediaUrl(c.imageFileId)}
@@ -643,7 +706,7 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
                   </button>
                 </div>
               )}
-              <div className="flex items-center gap-1.5 bg-[#F0F2F5] dark:bg-[#3A3B3C] rounded-full px-3 py-1.5">
+              <div className="relative flex items-center gap-1.5 bg-[#F0F2F5] dark:bg-[#3A3B3C] rounded-full px-3 py-1.5">
                 <input
                   type="text"
                   value={commentText}
@@ -651,6 +714,14 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
                   placeholder={t(language, 'writeComment')}
                   className="flex-1 bg-transparent text-sm text-[#050505] dark:text-[#E4E6EB] placeholder-[#65676B] dark:placeholder-[#B0B3B8] focus:outline-none"
                 />
+                <button
+                  type="button"
+                  title="Stickers & Emoji"
+                  onClick={() => setCommentStickerOpen((o) => !o)}
+                  className="text-[#65676B] dark:text-[#B0B3B8] hover:text-[#0866FF]"
+                >
+                  <Smile className="w-4 h-4" />
+                </button>
                 <label
                   title="Attach image"
                   className="cursor-pointer text-[#65676B] dark:text-[#B0B3B8] hover:text-[#0866FF]"
@@ -671,6 +742,15 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
                 >
                   <Send className="w-4 h-4" />
                 </button>
+                {commentStickerOpen && (
+                  <div className="absolute bottom-full right-0 mb-2">
+                    <StickerPicker
+                      onSelectEmoji={(em) => setCommentText((prev) => prev + em)}
+                      onSelectSticker={handleSendStickerComment}
+                      onClose={() => setCommentStickerOpen(false)}
+                    />
+                  </div>
+                )}
               </div>
               {commentImage && (
                 <div className="flex items-center gap-2 text-xs text-[#65676B] dark:text-[#B0B3B8] px-2">

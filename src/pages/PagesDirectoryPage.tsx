@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   Flag,
   Heart,
   ImagePlus,
   Plus,
+  Radio,
   Search,
   ThumbsUp,
   Trash2,
@@ -13,6 +14,7 @@ import {
 import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Avatar } from '../components/Avatar';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { uploadMediaFile } from '../services/api';
@@ -265,8 +267,9 @@ export function PagesDirectoryPage() {
                 >
                   <Avatar name={p.name} fileId={p.avatarFileId} size="md" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] truncate">
-                      {p.name}
+                    <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] truncate flex items-center gap-1">
+                      <span className="truncate">{p.name}</span>
+                      {p.isVerified && <VerifiedBadge className="w-3.5 h-3.5" />}
                     </p>
                     <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] truncate tabular-nums">
                       {p.category} · {p.followerCount} followers
@@ -312,8 +315,9 @@ export function PagesDirectoryPage() {
                         <Avatar name={activePage.name} fileId={activePage.avatarFileId} size="xl" />
                       </div>
                       <div className="pt-10">
-                        <h2 className="text-xl sm:text-2xl font-extrabold text-[#050505] dark:text-[#E4E6EB]">
-                          {activePage.name}
+                        <h2 className="text-xl sm:text-2xl font-extrabold text-[#050505] dark:text-[#E4E6EB] flex items-center gap-1.5">
+                          <span>{activePage.name}</span>
+                          {activePage.isVerified && <VerifiedBadge className="w-5 h-5" />}
                         </h2>
                         <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] tabular-nums">
                           {activePage.category} · {activePage.followerCount}{' '}
@@ -322,28 +326,39 @@ export function PagesDirectoryPage() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={followBusy}
-                      onClick={handleToggleFollow}
-                      className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition-colors ${
-                        isFollowing
-                          ? 'bg-[#E7F3FF] dark:bg-[#0866FF]/20 text-[#0866FF]'
-                          : 'bg-[#0866FF] hover:bg-[#0756D6] text-white'
-                      }`}
-                    >
-                      {isFollowing ? (
-                        <>
-                          <Heart className="w-4 h-4 fill-current" />
-                          <span>Following</span>
-                        </>
-                      ) : (
-                        <>
-                          <ThumbsUp className="w-4 h-4" />
-                          <span>Like &amp; Follow Page</span>
-                        </>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isOwner && (
+                        <Link
+                          to={`/live?pageId=${activePage.id}`}
+                          className="px-3.5 py-2 rounded-lg bg-[#E41E3F] hover:bg-[#c81835] text-white text-sm font-semibold flex items-center gap-1.5"
+                        >
+                          <Radio className="w-4 h-4" />
+                          <span>Go Live as Page</span>
+                        </Link>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={followBusy}
+                        onClick={handleToggleFollow}
+                        className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition-colors ${
+                          isFollowing
+                            ? 'bg-[#E7F3FF] dark:bg-[#0866FF]/20 text-[#0866FF]'
+                            : 'bg-[#0866FF] hover:bg-[#0756D6] text-white'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <Heart className="w-4 h-4 fill-current" />
+                            <span>Following</span>
+                          </>
+                        ) : (
+                          <>
+                            <ThumbsUp className="w-4 h-4" />
+                            <span>Like &amp; Follow Page</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {activePage.bio && (
@@ -440,8 +455,9 @@ export function PagesDirectoryPage() {
                           size="md"
                         />
                         <div>
-                          <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB]">
-                            {activePage.name}
+                          <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] flex items-center gap-1">
+                            <span>{activePage.name}</span>
+                            {activePage.isVerified && <VerifiedBadge className="w-3.5 h-3.5" />}
                           </p>
                           <p className="text-xs text-[#65676B] dark:text-[#B0B3B8]">
                             {formatRelativeTime(timestampToMs(pp.createdAt), language)}

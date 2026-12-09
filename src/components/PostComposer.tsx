@@ -1,11 +1,29 @@
 import { useRef, useState } from 'react';
-import { Globe, ImagePlus, Lock, Smile, Users, Video, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  BarChart2,
+  CalendarClock,
+  Globe,
+  ImagePlus,
+  Lock,
+  Plus,
+  Radio,
+  Smile,
+  Trash2,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
-import { uploadMediaFile } from '../services/api';
+import { fetchLinkPreview, uploadMediaFile } from '../services/api';
 import { createPost } from '../services/firestoreService';
-import type { AudienceType, MediaAttachment, Post } from '../types/banglabook';
-import { validatePostPayload } from '../utils/banglabookLogic';
+import type { AudienceType, LinkPreviewData, MediaAttachment, Post, PostPoll } from '../types/banglabook';
+import {
+  extractFirstHttpUrl,
+  validatePollInput,
+  validatePostPayload,
+} from '../utils/banglabookLogic';
 import { t } from '../utils/i18n';
 import { Avatar } from './Avatar';
 
@@ -24,6 +42,7 @@ interface PostComposerProps {
 }
 
 export function PostComposer({ onPostCreated }: PostComposerProps) {
+  const navigate = useNavigate();
   const { profile } = useAuth();
   const { language } = useApp();
 
@@ -33,6 +52,15 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
   const [audience, setAudience] = useState<AudienceType>(profile?.defaultAudience || 'Public');
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [showFeelings, setShowFeelings] = useState(false);
+
+  const [showPoll, setShowPoll] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [pollExpiryHours, setPollExpiryHours] = useState<number>(24);
+
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [scheduleInput, setScheduleInput] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -45,15 +73,47 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
     if (!profile) return;
     setError('');
 
-    const check = validatePostPayload({
-      text,
-      mediaCount: pendingFiles.length,
-      feeling,
-      audience,
-    });
-    if (!check.valid) {
-      setError(check.error || 'Invalid post.');
-      return;
+    let builtPoll: PostPoll | undefined;
+    if (showPoll) {
+      const pollCheck = validatePollInput(pollQuestion, pollOptions);
+      if (!pollCheck.valid) {
+        setError(pollCheck.error || 'Invalid poll.');
+        return;
+      }
+      builtPoll = {
+        question: pollQuestion.trim(),
+        options: pollCheck.cleanOptions.map((optText, i) => ({
+          id: `opt_${i + 1}`,
+          text: optText.slice(0, 120),
+          votes: 0,
+        })),
+        votedUids: [],
+        votesByUid: {},
+        ...(pollExpiryHours > 0
+          ? { expiresAtMs: Date.now() + pollExpiryHours * 3600 * 1000 }
+          : {}),
+      };
+    } else {
+      const check = validatePostPayload({
+        text,
+        mediaCount: pendingFiles.length,
+        feeling,
+        audience,
+      });
+      if (!check.valid) {
+        setError(check.error || 'Invalid post.');
+        return;
+      }
+    }
+
+    let scheduledAtMs: number | undefined;
+    if (showSchedule && scheduleInput) {
+      const parsed = new Date(scheduleInput).getTime();
+      if (!Number.isFinite(parsed) || parsed <= Date.now()) {
+        setError('Scheduled date/time must be in the future.');
+        return;
+      }
+      scheduledAtMs = parsed;
     }
 
     setSubmitting(true);
@@ -64,18 +124,33 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
         uploadedMedia.push(res);
       }
 
+      let linkPreview: LinkPreviewData | undefined;
+      const firstUrl = extractFirstHttpUrl(text);
+      if (firstUrl) {
+        const fetched = await fetchLinkPreview(firstUrl);
+        if (fetched) linkPreview = fetched;
+      }
+
       const created = await createPost({
         author: profile,
         text,
         media: uploadedMedia,
         feeling,
         audience,
+        poll: builtPoll,
+        linkPreview,
+        scheduledAtMs,
       });
 
       setText('');
       setFeeling('');
       setPendingFiles([]);
       setShowFeelings(false);
+      setShowPoll(false);
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setShowSchedule(false);
+      setScheduleInput('');
       setExpanded(false);
       onPostCreated?.(created);
     } catch (err) {
@@ -99,14 +174,22 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
       </div>
 
       {!expanded && (
-        <div className="grid grid-cols-2 gap-2 pt-3 mt-3 border-t border-black/10 dark:border-white/10">
+        <div className="grid grid-cols-3 gap-1 pt-3 mt-3 border-t border-black/10 dark:border-white/10">
+          <button
+            type="button"
+            onClick={() => navigate('/live')}
+            className="flex items-center justify-center gap-1.5 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs sm:text-sm font-semibold text-[#65676B] dark:text-[#B0B3B8]"
+          >
+            <Radio className="w-5 h-5 text-[#F33E58]" />
+            <span>{t(language, 'liveVideo')}</span>
+          </button>
           <button
             type="button"
             onClick={() => {
               setExpanded(true);
               setTimeout(() => fileInputRef.current?.click(), 60);
             }}
-            className="flex items-center justify-center gap-2 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-semibold text-[#65676B] dark:text-[#B0B3B8]"
+            className="flex items-center justify-center gap-1.5 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs sm:text-sm font-semibold text-[#65676B] dark:text-[#B0B3B8]"
           >
             <ImagePlus className="w-5 h-5 text-[#45BD62]" />
             <span>{t(language, 'photoVideo')}</span>
@@ -115,12 +198,12 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
             type="button"
             onClick={() => {
               setExpanded(true);
-              setShowFeelings(true);
+              setShowPoll(true);
             }}
-            className="flex items-center justify-center gap-2 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-semibold text-[#65676B] dark:text-[#B0B3B8]"
+            className="flex items-center justify-center gap-1.5 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs sm:text-sm font-semibold text-[#65676B] dark:text-[#B0B3B8]"
           >
-            <Smile className="w-5 h-5 text-[#F7B928]" />
-            <span>{t(language, 'feelingActivity')}</span>
+            <BarChart2 className="w-5 h-5 text-[#0866FF]" />
+            <span>{t(language, 'poll')}</span>
           </button>
         </div>
       )}
@@ -208,6 +291,106 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
             </div>
           )}
 
+          {showPoll && (
+            <div className="rounded-xl border border-[#DADDE1] dark:border-[#3A3B3C] bg-[#F7F8FA] dark:bg-[#18191A] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#0866FF] flex items-center gap-1.5">
+                  <BarChart2 className="w-4 h-4" />
+                  <span>Create Poll (2-4 options)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPoll(false)}
+                  className="text-xs text-[#65676B] hover:text-red-500"
+                >
+                  Remove
+                </button>
+              </div>
+              <input
+                type="text"
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="Ask a poll question..."
+                maxLength={200}
+                className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#242526] border border-[#DADDE1] dark:border-[#3A3B3C] text-sm"
+              />
+              {pollOptions.map((opt, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={opt}
+                    onChange={(e) =>
+                      setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                    }
+                    placeholder={`Option ${idx + 1}`}
+                    maxLength={120}
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-[#242526] border border-[#DADDE1] dark:border-[#3A3B3C] text-xs"
+                  />
+                  {pollOptions.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setPollOptions((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-red-500 p-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div className="flex items-center justify-between pt-1">
+                {pollOptions.length < 4 ? (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ''])}
+                    className="text-xs font-bold text-[#0866FF] flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Option</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <select
+                  value={pollExpiryHours}
+                  onChange={(e) => setPollExpiryHours(Number(e.target.value))}
+                  className="rounded-lg bg-white dark:bg-[#242526] border border-[#DADDE1] dark:border-[#3A3B3C] px-2 py-1 text-xs"
+                >
+                  <option value={24}>Ends in 24 hours</option>
+                  <option value={72}>Ends in 3 days</option>
+                  <option value={168}>Ends in 7 days</option>
+                  <option value={0}>No expiry</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {showSchedule && (
+            <div className="rounded-xl border border-[#DADDE1] dark:border-[#3A3B3C] bg-[#F7F8FA] dark:bg-[#18191A] p-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#0866FF] flex items-center gap-1.5">
+                <CalendarClock className="w-4 h-4" />
+                <span>Schedule publication time</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="datetime-local"
+                  value={scheduleInput}
+                  onChange={(e) => setScheduleInput(e.target.value)}
+                  className="rounded-lg bg-white dark:bg-[#242526] border border-[#DADDE1] dark:border-[#3A3B3C] px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSchedule(false);
+                    setScheduleInput('');
+                  }}
+                  className="text-xs text-red-500 font-semibold"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           {pendingFiles.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {pendingFiles.map((file, idx) => (
@@ -242,8 +425,8 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
             </p>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/10 dark:border-white/10">
-            <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+            <div className="flex flex-wrap items-center gap-1">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -258,18 +441,34 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1.5"
+                className="px-2.5 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1"
               >
                 <ImagePlus className="w-4 h-4 text-[#45BD62]" />
-                {t(language, 'photoVideo')}
+                <span className="hidden sm:inline">{t(language, 'photoVideo')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowFeelings((v) => !v)}
-                className="px-3 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1.5"
+                className="px-2.5 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1"
               >
                 <Smile className="w-4 h-4 text-[#F7B928]" />
-                Feeling
+                <span className="hidden sm:inline">Feeling</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPoll((v) => !v)}
+                className="px-2.5 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1"
+              >
+                <BarChart2 className="w-4 h-4 text-[#0866FF]" />
+                <span className="hidden sm:inline">{t(language, 'poll')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSchedule((v) => !v)}
+                className="px-2.5 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1"
+              >
+                <CalendarClock className="w-4 h-4 text-purple-500" />
+                <span className="hidden sm:inline">{t(language, 'schedulePost')}</span>
               </button>
             </div>
 
@@ -278,7 +477,11 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
               disabled={submitting}
               className="px-5 py-2 rounded-lg bg-[#0866FF] hover:bg-[#0756D6] text-white text-sm font-semibold transition-colors disabled:opacity-60"
             >
-              {submitting ? 'Publishing...' : t(language, 'post')}
+              {submitting
+                ? 'Publishing...'
+                : showSchedule && scheduleInput
+                  ? t(language, 'schedulePost')
+                  : t(language, 'post')}
             </button>
           </div>
         </form>

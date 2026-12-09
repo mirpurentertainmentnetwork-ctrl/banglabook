@@ -4,6 +4,8 @@ import { Home, MessageCircle, ShoppingBag, Tv, Users, UsersRound } from 'lucide-
 import { useApp } from '../contexts/AppContext';
 import { t } from '../utils/i18n';
 import { FloatingChats } from './FloatingChats';
+import { GlobalCallOverlay } from './GlobalCallOverlay';
+import { OfflineIndicator } from './OfflineIndicator';
 import { TopNav } from './TopNav';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -24,6 +26,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <TopNav />
       <main>{children}</main>
       <FloatingChats />
+      <GlobalCallOverlay />
+      <OfflineIndicator />
 
       {/* Mobile Bottom Navigation (48px height, keeping total sticky <= 12.5% on 844px) */}
       <nav

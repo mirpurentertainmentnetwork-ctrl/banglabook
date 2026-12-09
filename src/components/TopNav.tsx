@@ -1,23 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  BadgeCheck,
   Bell,
   Bookmark,
   CalendarHeart,
   Clapperboard,
   Flag,
   Globe,
+  History,
   Home,
+  LayoutGrid,
   LogOut,
   MessageCircle,
+  Mic,
   Moon,
+  Radio,
   Search,
   Settings,
+  ShieldAlert,
   ShoppingBag,
+  Sparkles,
+  Star,
   Sun,
   Tv,
   Users,
   UsersRound,
+  Video,
 } from 'lucide-react';
 import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -25,12 +34,14 @@ import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { markNotificationRead } from '../services/firestoreService';
 import type { Post } from '../types/banglabook';
-import { formatRelativeTime } from '../utils/banglabookLogic';
+import { formatRelativeTime, isBanglabookAdminEmail } from '../utils/banglabookLogic';
 import { t } from '../utils/i18n';
 import { Avatar } from './Avatar';
+import { PWAInstallButton } from './PWAInstallButton';
+import { VerifiedBadge } from './VerifiedBadge';
 
 export function TopNav() {
-  const { profile, logout } = useAuth();
+  const { firebaseUser, profile, logout } = useAuth();
   const {
     theme,
     setTheme,
@@ -51,7 +62,7 @@ export function TopNav() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchablePosts, setSearchablePosts] = useState<Post[]>([]);
-  const [openMenu, setOpenMenu] = useState<'messenger' | 'notifications' | 'account' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'grid' | 'messenger' | 'notifications' | 'account' | null>(null);
 
   const navRef = useRef<HTMLDivElement>(null);
 
@@ -122,7 +133,15 @@ export function TopNav() {
           b
         </Link>
 
-        <div className="relative flex-1 max-w-[240px]">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = searchQuery.trim();
+            setSearchFocused(false);
+            navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+          }}
+          className="relative flex-1 max-w-[240px]"
+        >
           <Search className="w-4 h-4 text-[#65676B] dark:text-[#B0B3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -138,7 +157,7 @@ export function TopNav() {
             <div className="absolute left-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-lg p-2 z-50">
               {searchResults.users.length === 0 && searchResults.posts.length === 0 ? (
                 <p className="text-sm text-[#65676B] dark:text-[#B0B3B8] p-3 text-center">
-                  No results found for &ldquo;{searchQuery}&rdquo;
+                  {t(language, 'noResults')} &ldquo;{searchQuery}&rdquo;
                 </p>
               ) : (
                 <div className="space-y-1 max-h-80 overflow-y-auto">
@@ -188,9 +207,17 @@ export function TopNav() {
                   ))}
                 </div>
               )}
+
+              <button
+                type="submit"
+                className="mt-1.5 w-full py-2 px-3 rounded-lg bg-[#E7F3FF] dark:bg-[#0866FF]/20 text-[#0866FF] text-xs font-semibold flex items-center justify-center gap-1.5 hover:brightness-95"
+              >
+                <Search className="w-3.5 h-3.5" />
+                {t(language, 'seeAllResults')} &ldquo;{searchQuery.trim()}&rdquo;
+              </button>
             </div>
           )}
-        </div>
+        </form>
       </div>
 
       {/* Center: Primary navigation tabs */}
@@ -222,8 +249,65 @@ export function TopNav() {
         })}
       </nav>
 
-      {/* Right: Messenger, Notifications, Account Menu */}
+      {/* Right: Menu Grid, Messenger, Notifications, Account Menu */}
       <div className="flex items-center justify-end gap-2 md:w-[300px] shrink-0">
+        {/* Menu Grid Launcher */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label={t(language, 'menu')}
+            onClick={() => setOpenMenu((m) => (m === 'grid' ? null : 'grid'))}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
+              openMenu === 'grid'
+                ? 'bg-[#E7F3FF] text-[#0866FF] dark:bg-[#0866FF]/20'
+                : 'bg-[#E4E6EB] dark:bg-[#3A3B3C] text-[#050505] dark:text-[#E4E6EB] hover:bg-[#D8DADF] dark:hover:bg-[#4E4F50]'
+            }`}
+          >
+            <LayoutGrid className="w-5 h-5" />
+          </button>
+
+          {openMenu === 'grid' && (
+            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-xl p-3 z-50">
+              <h2 className="text-base font-bold text-[#050505] dark:text-[#E4E6EB] mb-2">
+                {t(language, 'menu')}
+              </h2>
+              <div className="grid grid-cols-2 gap-1.5 max-h-[70vh] overflow-y-auto">
+                {[
+                  { to: '/', label: t(language, 'home'), icon: Home, color: 'text-[#0866FF]' },
+                  { to: '/friends', label: t(language, 'friends'), icon: Users, color: 'text-[#0866FF]' },
+                  { to: '/live', label: 'Banglabook Live', icon: Radio, color: 'text-[#E41E3F]' },
+                  { to: '/rooms', label: 'Video Rooms', icon: Video, color: 'text-[#8B5CF6]' },
+                  { to: '/audio-rooms', label: 'Audio Rooms', icon: Mic, color: 'text-[#10B981]' },
+                  { to: '/ai-talk', label: 'AI Voice Talk', icon: Sparkles, color: 'text-[#0866FF]' },
+                  { to: '/watch', label: t(language, 'watch'), icon: Tv, color: 'text-[#0866FF]' },
+                  { to: '/reels', label: t(language, 'reels'), icon: Clapperboard, color: 'text-[#E41E3F]' },
+                  { to: '/marketplace', label: t(language, 'marketplace'), icon: ShoppingBag, color: 'text-[#0866FF]' },
+                  { to: '/groups', label: t(language, 'groups'), icon: UsersRound, color: 'text-[#0866FF]' },
+                  { to: '/pages', label: t(language, 'pages'), icon: Flag, color: 'text-[#F59E0B]' },
+                  { to: '/saved', label: t(language, 'saved'), icon: Bookmark, color: 'text-[#9333EA]' },
+                  { to: '/memories', label: t(language, 'memories'), icon: CalendarHeart, color: 'text-[#0866FF]' },
+                  { to: '/archive', label: 'Story Archive', icon: History, color: 'text-[#0EA5E9]' },
+                  { to: '/monetization', label: 'Stars & Earnings', icon: Star, color: 'text-[#F59E0B]' },
+                  { to: '/search', label: t(language, 'search'), icon: Search, color: 'text-[#10B981]' },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => setOpenMenu(null)}
+                      className="flex items-center gap-2 p-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#050505] dark:text-[#E4E6EB]"
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${item.color}`} />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Messenger Drawer Button */}
         <div className="relative">
           <button
@@ -401,7 +485,7 @@ export function TopNav() {
           </button>
 
           {openMenu === 'account' && (
-            <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-xl p-2 z-50">
+            <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 shadow-xl p-2 z-50 max-h-[82vh] overflow-y-auto">
               {profile && (
                 <Link
                   to={`/profile/${profile.uid}`}
@@ -410,8 +494,9 @@ export function TopNav() {
                 >
                   <Avatar name={profile.name} fileId={profile.avatarFileId} size="md" />
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] truncate">
-                      {profile.name}
+                    <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] truncate flex items-center gap-1">
+                      <span className="truncate">{profile.name}</span>
+                      {profile.isVerified && <VerifiedBadge className="w-3.5 h-3.5" />}
                     </p>
                     <p className="text-xs text-[#65676B] dark:text-[#B0B3B8]">
                       {t(language, 'profile')}
@@ -423,7 +508,7 @@ export function TopNav() {
               <button
                 type="button"
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
               >
                 <span className="flex items-center gap-2.5">
                   {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -437,7 +522,7 @@ export function TopNav() {
               <button
                 type="button"
                 onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
               >
                 <span className="flex items-center gap-2.5">
                   <Globe className="w-4 h-4" />
@@ -449,9 +534,27 @@ export function TopNav() {
               </button>
 
               <Link
+                to="/monetization"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <Star className="w-4 h-4 text-[#F59E0B]" />
+                Stars &amp; Earnings
+              </Link>
+
+              <Link
+                to="/archive"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <History className="w-4 h-4 text-[#0EA5E9]" />
+                Story Archive
+              </Link>
+
+              <Link
                 to="/pages"
                 onClick={() => setOpenMenu(null)}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
               >
                 <Flag className="w-4 h-4 text-[#F59E0B]" />
                 {t(language, 'pages')}
@@ -460,7 +563,7 @@ export function TopNav() {
               <Link
                 to="/saved"
                 onClick={() => setOpenMenu(null)}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
               >
                 <Bookmark className="w-4 h-4 text-[#9333EA]" />
                 {t(language, 'saved')}
@@ -469,20 +572,42 @@ export function TopNav() {
               <Link
                 to="/memories"
                 onClick={() => setOpenMenu(null)}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
               >
                 <CalendarHeart className="w-4 h-4 text-[#0866FF]" />
                 {t(language, 'memories')}
               </Link>
 
               <Link
+                to="/settings/verified"
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+              >
+                <BadgeCheck className="w-4 h-4 text-[#0866FF]" />
+                Verified Badge
+              </Link>
+
+              {isBanglabookAdminEmail(firebaseUser?.email) && (
+                <Link
+                  to="/admin"
+                  onClick={() => setOpenMenu(null)}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-semibold text-[#0866FF]"
+                >
+                  <ShieldAlert className="w-4 h-4" />
+                  Admin Console
+                </Link>
+              )}
+
+              <Link
                 to="/settings"
                 onClick={() => setOpenMenu(null)}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#050505] dark:text-[#E4E6EB]"
               >
                 <Settings className="w-4 h-4" />
                 {t(language, 'settings')}
               </Link>
+
+              <PWAInstallButton compact />
 
               <button
                 type="button"
@@ -491,7 +616,7 @@ export function TopNav() {
                   await logout();
                   navigate('/login');
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#E41E3F]"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-sm font-medium text-[#E41E3F]"
               >
                 <LogOut className="w-4 h-4" />
                 {t(language, 'logout')}

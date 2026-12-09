@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aggregateReactions,
+  applyPollVote,
   applyReactionDelta,
+  BANGLADESH_LOCATIONS,
   buildListingMessageDraft,
   canViewPost,
   classifyUserMemories,
+  extractFirstHttpUrl,
   filterAndSortListings,
   filterWatchVideos,
   formatCompactCount,
@@ -15,15 +18,21 @@ import {
   getConversationId,
   getInitials,
   getPairId,
+  isBanglabookAdminEmail,
+  isMessageVanished,
+  isPostPublishedNow,
   isStoryActive,
   isValidFirebaseId,
-  MAX_VIDEO_BYTES,
+  MARKETPLACE_CATEGORIES,
   parseHttpRange,
   sanitizeUsername,
   STORY_LIFETIME_MS,
+  upsertRecentAccount,
+  validatePollInput,
   validatePostPayload,
   validateProfileUpdate,
   validateVideoUpload,
+  VANISH_LIFETIME_MS,
 } from './banglabookLogic';
 
 test('getPairId and getConversationId are deterministic regardless of order', () => {
@@ -87,7 +96,7 @@ test('sanitizeUsername, getInitials, and formatRelativeTime produce clean string
   assert.equal(formatRelativeTime(1000, 'bn', 121_000), '2 মি.');
 });
 
-test('validateVideoUpload enforces MP4/WebM mime types, 50MB limit, and Watch title', () => {
+test('validateVideoUpload enforces MP4/WebM/MOV/MKV mime types, supports large videos (>50MB), and requires Watch title', () => {
   assert.equal(validateVideoUpload({ file: null, kind: 'reel', title: '', caption: '' }).valid, false);
   assert.equal(
     validateVideoUpload({
@@ -100,12 +109,12 @@ test('validateVideoUpload enforces MP4/WebM mime types, 50MB limit, and Watch ti
   );
   assert.equal(
     validateVideoUpload({
-      file: { size: MAX_VIDEO_BYTES + 1, type: 'video/mp4', name: 'big.mp4' },
+      file: { size: 120 * 1024 * 1024, type: 'video/mp4', name: 'large_vlog.mp4' },
       kind: 'reel',
       title: '',
-      caption: '',
+      caption: 'Full HD vlog',
     }).valid,
-    false
+    true
   );
   assert.equal(
     validateVideoUpload({
@@ -186,6 +195,9 @@ test('formatListingPrice, filterAndSortListings, and buildListingMessageDraft wo
   });
   assert.match(draft, /৳165,000/);
   assert.match(draft, /MacBook Pro/);
+  assert.ok(MARKETPLACE_CATEGORIES.includes('Clothing & Accessories'));
+  assert.ok(MARKETPLACE_CATEGORIES.includes('Free Stuff'));
+  assert.ok(BANGLADESH_LOCATIONS.includes('Dhaka'));
 });
 
 test('classifyUserMemories groups anniversaries into onThisDay and others into highlights', () => {
@@ -207,5 +219,51 @@ test('classifyUserMemories groups anniversaries into onThisDay and others into h
   assert.equal(res.onThisDay[0].post.id, 'p_week');
   assert.equal(res.onThisDay[1].badge, '1 year ago');
   assert.equal(res.highlights[0].post.id, 'p_recent');
+});
+
+test('extractFirstHttpUrl, validatePollInput, and applyPollVote work properly', () => {
+  assert.equal(extractFirstHttpUrl('Check https://example.com/news?id=1!'), 'https://example.com/news?id=1');
+  assert.equal(extractFirstHttpUrl('No link here'), null);
+
+  assert.equal(validatePollInput('Best tea?', ['Sylhet', 'Srimangal']).valid, true);
+  assert.equal(validatePollInput('Best tea?', ['Only one']).valid, false);
+
+  const initialPoll = {
+    question: 'Best biriyani?',
+    options: [
+      { id: 'o1', text: 'Kacchi', votes: 1 },
+      { id: 'o2', text: 'Tehari', votes: 0 },
+    ],
+    votedUids: ['u1'],
+    votesByUid: { u1: 'o1' },
+  };
+  const changedVote = applyPollVote(initialPoll, 'u1', 'o2');
+  assert.equal(changedVote.options[0].votes, 0);
+  assert.equal(changedVote.options[1].votes, 1);
+  const secondVoter = applyPollVote(changedVote, 'u2', 'o2');
+  assert.equal(secondVoter.options[1].votes, 2);
+  assert.equal(secondVoter.votedUids.length, 2);
+});
+
+test('vanish mode, scheduled posts, admin check, and account switcher behave cleanly', () => {
+  const now = 2_000_000_000_000;
+  assert.equal(isMessageVanished({ readAtMs: now - VANISH_LIFETIME_MS - 10 }, true, now), true);
+  assert.equal(isMessageVanished({ readAtMs: now - 1000 }, true, now), false);
+  assert.equal(isMessageVanished({ readAtMs: now - VANISH_LIFETIME_MS - 10 }, false, now), false);
+
+  const futurePost = { scheduledAtMs: now + 60_000, authorId: 'author_1' };
+  assert.equal(isPostPublishedNow(futurePost, 'other_user', now), false);
+  assert.equal(isPostPublishedNow(futurePost, 'author_1', now), true);
+  assert.equal(isPostPublishedNow({ scheduledAtMs: now - 1000, authorId: 'author_1' }, 'other_user', now), true);
+
+  assert.equal(isBanglabookAdminEmail('mirpurentertainmentnetwork@gmail.com'), true);
+  assert.equal(isBanglabookAdminEmail('other@example.com'), false);
+
+  const accs = upsertRecentAccount(
+    [{ uid: 'u1', email: 'a@b.com', name: 'A', lastSignedInMs: 10 }],
+    { uid: 'u1', email: 'a@b.com', name: 'A Updated', lastSignedInMs: 20 }
+  );
+  assert.equal(accs.length, 1);
+  assert.equal(accs[0].name, 'A Updated');
 });
 

@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -15,35 +16,60 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AiMessage,
   AudienceType,
+  AudioRoomItem,
+  AudioRoomParticipant,
   BanglabookPage,
+  CallSession,
+  CallStatus,
+  CallType,
   GroupItem,
   LanguageCode,
+  LinkPreviewData,
   Listing,
   ListingCondition,
+  LiveCoHostRequest,
+  LiveComment,
+  LiveReaction,
+  LiveStreamItem,
   MarketplaceListing,
   MediaAttachment,
   NotificationItem,
   PagePost,
   Post,
   PostComment,
+  PostPoll,
   ReactionCounts,
   ReactionType,
+  RoomItem,
+  RoomMessage,
+  RoomParticipant,
   SavedItem,
   SavedItemType,
+  StarTransaction,
   Story,
+  StoryHighlight,
   ThemeMode,
   UserProfile,
+  UserSessionInfo,
+  VerificationRequest,
   VideoComment,
   VideoItem,
   VideoKind,
 } from '../types/banglabook';
 import {
+  applyPollVote,
   applyReactionDelta,
   getConversationId,
   getPairId,
   sanitizeUsername,
 } from '../utils/banglabookLogic';
+import {
+  buildCallChannelName,
+  formatCallDuration,
+  mapUidToAgoraNumber,
+} from '../utils/agoraLogic';
 import { backupPostToTelegram, deleteTelegramBackupMessages } from './api';
 
 export function getPostCollectionPath(audience: AudienceType, authorId: string): string {
@@ -203,6 +229,9 @@ export async function createPost(params: {
   media: MediaAttachment[];
   feeling?: string;
   audience: AudienceType;
+  poll?: PostPoll;
+  linkPreview?: LinkPreviewData;
+  scheduledAtMs?: number;
   sharedPost?: Post;
 }): Promise<Post> {
   const colPath = getPostCollectionPath(params.audience, params.author.uid);
@@ -235,7 +264,13 @@ export async function createPost(params: {
   };
 
   if (params.author.avatarFileId) payload.authorAvatarFileId = params.author.avatarFileId;
+  if (params.author.isVerified) payload.authorVerified = true;
   if (params.feeling) payload.feeling = params.feeling.slice(0, 80);
+  if (params.poll) payload.poll = params.poll;
+  if (params.linkPreview) payload.linkPreview = params.linkPreview;
+  if (typeof params.scheduledAtMs === 'number' && params.scheduledAtMs > 0) {
+    payload.scheduledAtMs = params.scheduledAtMs;
+  }
   if (typeof telegramMessageId === 'number') payload.telegramBackupMessageId = telegramMessageId;
 
   if (params.sharedPost) {
@@ -311,6 +346,9 @@ export async function deletePostAndMedia(post: Post): Promise<void> {
       if (typeof m.telegramMessageId === 'number') {
         msgIds.push(m.telegramMessageId);
       }
+      for (const cid of m.chunkMessageIds || []) {
+        if (typeof cid === 'number') msgIds.push(cid);
+      }
     }
     if (msgIds.length > 0) {
       await deleteTelegramBackupMessages(msgIds);
@@ -383,6 +421,7 @@ export async function addPostComment(params: {
   author: UserProfile;
   text: string;
   imageFileId?: string;
+  stickerId?: string;
   parentCommentId?: string;
 }): Promise<PostComment> {
   const commentsCol = collection(db, 'post_interactions', params.post.id, 'comments');
@@ -401,6 +440,7 @@ export async function addPostComment(params: {
   };
   if (params.author.avatarFileId) payload.authorAvatarFileId = params.author.avatarFileId;
   if (params.imageFileId) payload.imageFileId = params.imageFileId;
+  if (params.stickerId) payload.stickerId = params.stickerId.slice(0, 64);
   if (params.parentCommentId) payload.parentCommentId = params.parentCommentId;
 
   try {
@@ -445,7 +485,7 @@ export async function deletePostComment(post: Post, commentId: string): Promise<
 
 export async function createStory(params: {
   author: UserProfile;
-  type: 'image' | 'text';
+  type: 'image' | 'video' | 'text';
   text: string;
   bgColor: string;
   mediaFileId?: string;
@@ -459,6 +499,7 @@ export async function createStory(params: {
     type: params.type,
     text: params.text.trim().slice(0, 400),
     bgColor: params.bgColor.slice(0, 40),
+    viewers: [],
     createdAt: serverTimestamp(),
   };
   if (params.author.avatarFileId) payload.authorAvatarFileId = params.author.avatarFileId;
@@ -475,6 +516,17 @@ export async function createStory(params: {
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `stories/${storyRef.id}`);
+  }
+}
+
+export async function recordStoryView(storyId: string, viewerUid: string): Promise<void> {
+  if (!storyId || !viewerUid) return;
+  try {
+    await updateDoc(doc(db, 'stories', storyId), {
+      viewers: arrayUnion(viewerUid),
+    });
+  } catch {
+    // Non-blocking view metric update
   }
 }
 
@@ -538,6 +590,13 @@ export async function sendDirectMessage(params: {
   recipient: UserProfile;
   text: string;
   media?: MediaAttachment;
+  stickerId?: string;
+  isVideoNote?: boolean;
+  audioDurationSec?: number;
+  replyToId?: string;
+  replyToText?: string;
+  replyToSenderId?: string;
+  forwardedFrom?: string;
 }): Promise<string> {
   const cid = getConversationId(params.sender.uid, params.recipient.uid);
   const convRef = doc(db, 'conversations', cid);
@@ -546,7 +605,17 @@ export async function sendDirectMessage(params: {
       ? [params.sender.uid, params.recipient.uid]
       : [params.recipient.uid, params.sender.uid];
   const cleanText = params.text.trim().slice(0, 2000);
-  const preview = cleanText || (params.media ? `Sent a ${params.media.type}` : '');
+  const preview =
+    cleanText ||
+    (params.stickerId
+      ? 'Sent a sticker'
+      : params.isVideoNote
+        ? 'Sent a video note'
+        : params.media?.type === 'audio'
+          ? 'Sent a voice note'
+          : params.media
+            ? `Sent a ${params.media.type}`
+            : '');
 
   try {
     const convSnap = await getDoc(convRef);
@@ -599,6 +668,15 @@ export async function sendDirectMessage(params: {
       msgPayload.mediaFileId = params.media.fileId;
       msgPayload.telegramMessageId = params.media.telegramMessageId;
     }
+    if (params.stickerId) msgPayload.stickerId = params.stickerId.slice(0, 64);
+    if (params.isVideoNote) msgPayload.isVideoNote = true;
+    if (typeof params.audioDurationSec === 'number' && params.audioDurationSec >= 0) {
+      msgPayload.audioDurationSec = Math.round(params.audioDurationSec);
+    }
+    if (params.replyToId) msgPayload.replyToId = params.replyToId.slice(0, 128);
+    if (params.replyToText) msgPayload.replyToText = params.replyToText.slice(0, 500);
+    if (params.replyToSenderId) msgPayload.replyToSenderId = params.replyToSenderId.slice(0, 128);
+    if (params.forwardedFrom) msgPayload.forwardedFrom = params.forwardedFrom.slice(0, 100);
     await setDoc(msgRef, msgPayload);
 
     return cid;
@@ -804,6 +882,7 @@ export async function createGroupPost(params: {
   author: UserProfile;
   text: string;
   media: MediaAttachment[];
+  poll?: PostPoll;
   status?: 'approved' | 'pending';
 }): Promise<void> {
   const ref = doc(collection(db, 'groups', params.groupId, 'posts'));
@@ -827,6 +906,7 @@ export async function createGroupPost(params: {
     updatedAt: serverTimestamp(),
   };
   if (params.author.avatarFileId) payload.authorAvatarFileId = params.author.avatarFileId;
+  if (params.poll) payload.poll = params.poll;
   if (typeof telegramBackupMessageId === 'number') payload.telegramBackupMessageId = telegramBackupMessageId;
 
   try {
@@ -854,6 +934,9 @@ export async function deleteGroupPost(groupId: string, post: { id: string; media
     if (typeof post.telegramBackupMessageId === 'number') msgIds.push(post.telegramBackupMessageId);
     for (const m of post.media || []) {
       if (typeof m.telegramMessageId === 'number') msgIds.push(m.telegramMessageId);
+      for (const cid of m.chunkMessageIds || []) {
+        if (typeof cid === 'number') msgIds.push(cid);
+      }
     }
     if (msgIds.length > 0) await deleteTelegramBackupMessages(msgIds);
   } catch (err) {
@@ -1387,5 +1470,850 @@ export async function removeSavedItem(uid: string, item: SavedItem): Promise<voi
 export async function fetchMyMemoryPosts(uid: string): Promise<Post[]> {
   return fetchUserPostsForProfile(uid, uid, true);
 }
+
+export async function voteOnPostPoll(post: Post, uid: string, optionId: string): Promise<PostPoll | undefined> {
+  if (!post.poll) return undefined;
+  const nextPoll = applyPollVote(post.poll, uid, optionId);
+  const colPath = getPostCollectionPath(post.audience, post.authorId);
+  try {
+    await updateDoc(doc(db, colPath, post.id), {
+      poll: nextPoll,
+      updatedAt: serverTimestamp(),
+    });
+    return nextPoll;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${colPath}/${post.id}`);
+  }
+}
+
+export async function voteOnGroupPoll(
+  groupId: string,
+  postId: string,
+  currentPoll: PostPoll,
+  uid: string,
+  optionId: string
+): Promise<PostPoll> {
+  const nextPoll = applyPollVote(currentPoll, uid, optionId);
+  try {
+    await updateDoc(doc(db, 'groups', groupId, 'posts', postId), {
+      poll: nextPoll,
+      updatedAt: serverTimestamp(),
+    });
+    return nextPoll;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `groups/${groupId}/posts/${postId}`);
+  }
+}
+
+export async function unsendDirectMessage(cid: string, msgId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'conversations', cid, 'messages', msgId), {
+      deletedForEveryone: true,
+      text: '',
+      mediaFileId: '',
+      mediaType: '',
+      stickerId: '',
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `conversations/${cid}/messages/${msgId}`);
+  }
+}
+
+export async function updateConversationSettings(
+  cid: string,
+  updates: Partial<{
+    themeColor: string;
+    quickEmoji: string;
+    nicknames: Record<string, string>;
+    vanishMode: boolean;
+    pinnedMessageId: string;
+    pinnedMessageText: string;
+  }>
+): Promise<void> {
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof updates.themeColor === 'string') payload.themeColor = updates.themeColor.slice(0, 40);
+  if (typeof updates.quickEmoji === 'string') payload.quickEmoji = updates.quickEmoji.slice(0, 16);
+  if (updates.nicknames) payload.nicknames = updates.nicknames;
+  if (typeof updates.vanishMode === 'boolean') payload.vanishMode = updates.vanishMode;
+  if (typeof updates.pinnedMessageId === 'string') payload.pinnedMessageId = updates.pinnedMessageId.slice(0, 128);
+  if (typeof updates.pinnedMessageText === 'string') payload.pinnedMessageText = updates.pinnedMessageText.slice(0, 500);
+  try {
+    await updateDoc(doc(db, 'conversations', cid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `conversations/${cid}`);
+  }
+}
+
+export async function markMessageReadWithVanish(
+  cid: string,
+  msgId: string,
+  currentReadBy: string[],
+  myUid: string,
+  hasReadAtMs: boolean
+): Promise<void> {
+  if (currentReadBy.includes(myUid) && hasReadAtMs) return;
+  const nextReadBy = currentReadBy.includes(myUid) ? currentReadBy : [...currentReadBy, myUid].slice(0, 2);
+  try {
+    await updateDoc(doc(db, 'conversations', cid, 'messages', msgId), {
+      readBy: nextReadBy,
+      readAtMs: Date.now(),
+    });
+  } catch {
+    // non-blocking read receipt
+  }
+}
+
+export async function createCallSession(params: {
+  caller: UserProfile;
+  callee: UserProfile;
+  callType: CallType;
+}): Promise<CallSession> {
+  const ref = doc(collection(db, 'calls'));
+  const channelName = buildCallChannelName(ref.id);
+  const participants: [string, string] =
+    params.caller.uid < params.callee.uid
+      ? [params.caller.uid, params.callee.uid]
+      : [params.callee.uid, params.caller.uid];
+
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    callerId: params.caller.uid,
+    callerName: params.caller.name.slice(0, 100),
+    calleeId: params.callee.uid,
+    calleeName: params.callee.name.slice(0, 100),
+    participants,
+    channelName,
+    callType: params.callType,
+    status: 'ringing',
+    durationSec: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.caller.avatarFileId) payload.callerAvatarFileId = params.caller.avatarFileId;
+  if (params.callee.avatarFileId) payload.calleeAvatarFileId = params.callee.avatarFileId;
+
+  try {
+    await setDoc(ref, payload);
+    await createNotification({
+      recipientId: params.callee.uid,
+      actor: params.caller,
+      type: 'call',
+      targetId: ref.id,
+      targetType: 'call',
+      message: `${params.caller.name} started a ${params.callType} call.`,
+    });
+    return { ...(payload as unknown as CallSession), createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `calls/${ref.id}`);
+  }
+}
+
+export async function updateCallStatus(params: {
+  call: CallSession;
+  nextStatus: CallStatus;
+  durationSec?: number;
+  actorProfile?: UserProfile;
+  peerProfile?: UserProfile;
+}): Promise<void> {
+  const duration = Math.max(0, Math.round(params.durationSec ?? params.call.durationSec ?? 0));
+  try {
+    await updateDoc(doc(db, 'calls', params.call.id), {
+      status: params.nextStatus,
+      durationSec: duration,
+      updatedAt: serverTimestamp(),
+    });
+    if (
+      (params.nextStatus === 'ended' || params.nextStatus === 'declined' || params.nextStatus === 'missed') &&
+      params.actorProfile &&
+      params.peerProfile
+    ) {
+      const icon = params.call.callType === 'video' ? '📹' : '📞';
+      const summary =
+        params.nextStatus === 'ended' && duration > 0
+          ? `${icon} ${params.call.callType === 'video' ? 'Video' : 'Audio'} call (${formatCallDuration(duration)})`
+          : `${icon} Missed ${params.call.callType} call`;
+      await sendDirectMessage({
+        sender: params.actorProfile,
+        recipient: params.peerProfile,
+        text: summary,
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `calls/${params.call.id}`);
+  }
+}
+
+export async function createRoom(params: {
+  host: UserProfile;
+  title: string;
+  topic: string;
+  roomType: 'video' | 'audio';
+}): Promise<RoomItem> {
+  const ref = doc(collection(db, 'rooms'));
+  const channelName = `bb_room_${ref.id.slice(0, 28)}`;
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    hostId: params.host.uid,
+    hostName: params.host.name.slice(0, 100),
+    title: params.title.trim().slice(0, 120),
+    topic: params.topic.trim().slice(0, 200),
+    channelName,
+    roomType: params.roomType,
+    status: 'active',
+    participantCount: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.host.avatarFileId) payload.hostAvatarFileId = params.host.avatarFileId;
+
+  try {
+    await setDoc(ref, payload);
+    const pPayload: Record<string, unknown> = {
+      uid: params.host.uid,
+      name: params.host.name.slice(0, 100),
+      agoraUid: mapUidToAgoraNumber(params.host.uid),
+      muted: false,
+      cameraOn: params.roomType === 'video',
+      handRaised: false,
+      joinedAt: serverTimestamp(),
+    };
+    if (params.host.avatarFileId) pPayload.avatarFileId = params.host.avatarFileId;
+    await setDoc(doc(db, 'rooms', ref.id, 'participants', params.host.uid), pPayload);
+    return { ...(payload as unknown as RoomItem), createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `rooms/${ref.id}`);
+  }
+}
+
+export async function joinRoom(
+  roomId: string,
+  user: UserProfile,
+  cameraOn: boolean
+): Promise<void> {
+  const pRef = doc(db, 'rooms', roomId, 'participants', user.uid);
+  const existing = await getDoc(pRef);
+  const payload: Record<string, unknown> = {
+    uid: user.uid,
+    name: user.name.slice(0, 100),
+    agoraUid: mapUidToAgoraNumber(user.uid),
+    muted: false,
+    cameraOn,
+    handRaised: false,
+    joinedAt: serverTimestamp(),
+  };
+  if (user.avatarFileId) payload.avatarFileId = user.avatarFileId;
+  try {
+    await setDoc(pRef, payload);
+    if (!existing.exists()) {
+      await updateDoc(doc(db, 'rooms', roomId), {
+        participantCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `rooms/${roomId}/participants/${user.uid}`);
+  }
+}
+
+export async function leaveRoom(roomId: string, uid: string): Promise<void> {
+  try {
+    const pRef = doc(db, 'rooms', roomId, 'participants', uid);
+    const snap = await getDoc(pRef);
+    if (snap.exists()) {
+      await deleteDoc(pRef);
+      await updateDoc(doc(db, 'rooms', roomId), {
+        participantCount: increment(-1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
+  } catch {
+    // non-blocking cleanup
+  }
+}
+
+export async function updateRoomParticipantState(
+  roomId: string,
+  uid: string,
+  updates: Partial<Pick<RoomParticipant, 'muted' | 'cameraOn' | 'handRaised'>>
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'participants', uid), updates);
+  } catch {
+    // best-effort state sync
+  }
+}
+
+export async function sendRoomMessage(
+  roomId: string,
+  sender: UserProfile,
+  text: string
+): Promise<RoomMessage> {
+  const ref = doc(collection(db, 'rooms', roomId, 'messages'));
+  const clean = text.trim().slice(0, 1000);
+  const payload = {
+    id: ref.id,
+    roomId,
+    senderId: sender.uid,
+    senderName: sender.name.slice(0, 100),
+    text: clean,
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(ref, payload);
+    return { ...(payload as unknown as RoomMessage), createdAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `rooms/${roomId}/messages/${ref.id}`);
+  }
+}
+
+export async function endRoom(roomId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'rooms', roomId), {
+      status: 'ended',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `rooms/${roomId}`);
+  }
+}
+
+export async function createLiveStream(params: {
+  host: UserProfile;
+  title: string;
+  page?: BanglabookPage;
+}): Promise<LiveStreamItem> {
+  const ref = doc(collection(db, 'live_streams'));
+  const channelName = `bb_live_${ref.id.slice(0, 28)}`;
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    hostId: params.host.uid,
+    hostName: params.host.name.slice(0, 100),
+    title: params.title.trim().slice(0, 160),
+    channelName,
+    status: 'live',
+    viewerCount: 1,
+    starCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.host.avatarFileId) payload.hostAvatarFileId = params.host.avatarFileId;
+  if (params.page) {
+    payload.pageId = params.page.id;
+    payload.pageName = params.page.name.slice(0, 100);
+  }
+
+  try {
+    await setDoc(ref, payload);
+    return { ...(payload as unknown as LiveStreamItem), createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `live_streams/${ref.id}`);
+  }
+}
+
+export async function endLiveStream(params: {
+  streamId: string;
+  replayVideoId?: string;
+  replayFileId?: string;
+}): Promise<void> {
+  const payload: Record<string, unknown> = {
+    status: 'ended',
+    updatedAt: serverTimestamp(),
+  };
+  if (params.replayVideoId) payload.replayVideoId = params.replayVideoId;
+  if (params.replayFileId) payload.replayFileId = params.replayFileId;
+  try {
+    await updateDoc(doc(db, 'live_streams', params.streamId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `live_streams/${params.streamId}`);
+  }
+}
+
+export async function updateLiveViewerCount(streamId: string, delta: 1 | -1): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'live_streams', streamId), {
+      viewerCount: increment(delta),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-blocking viewer metric
+  }
+}
+
+export async function addLiveComment(params: {
+  streamId: string;
+  author: UserProfile;
+  text: string;
+  isStarGift?: boolean;
+  starAmount?: number;
+}): Promise<LiveComment> {
+  const ref = doc(collection(db, 'live_streams', params.streamId, 'comments'));
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    streamId: params.streamId,
+    authorId: params.author.uid,
+    authorName: params.author.name.slice(0, 100),
+    text: params.text.trim().slice(0, 600),
+    createdAt: serverTimestamp(),
+  };
+  if (params.author.avatarFileId) payload.authorAvatarFileId = params.author.avatarFileId;
+  if (params.isStarGift) payload.isStarGift = true;
+  if (typeof params.starAmount === 'number' && params.starAmount > 0) {
+    payload.starAmount = params.starAmount;
+  }
+  try {
+    await setDoc(ref, payload);
+    return { ...(payload as unknown as LiveComment), createdAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `live_streams/${params.streamId}/comments/${ref.id}`);
+  }
+}
+
+export async function sendLiveReaction(streamId: string, uid: string, emoji: string): Promise<void> {
+  const ref = doc(collection(db, 'live_streams', streamId, 'reactions'));
+  try {
+    await setDoc(ref, {
+      id: ref.id,
+      streamId,
+      userId: uid,
+      emoji: emoji.slice(0, 16),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // best-effort live reaction
+  }
+}
+
+export async function requestLiveCoHost(streamId: string, user: UserProfile): Promise<void> {
+  const payload: Record<string, unknown> = {
+    uid: user.uid,
+    name: user.name.slice(0, 100),
+    status: 'requested',
+    createdAt: serverTimestamp(),
+  };
+  if (user.avatarFileId) payload.avatarFileId = user.avatarFileId;
+  try {
+    await setDoc(doc(db, 'live_streams', streamId, 'requests', user.uid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `live_streams/${streamId}/requests/${user.uid}`);
+  }
+}
+
+export async function updateCoHostRequest(
+  streamId: string,
+  targetUid: string,
+  status: LiveCoHostRequest['status']
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'live_streams', streamId, 'requests', targetUid), { status });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `live_streams/${streamId}/requests/${targetUid}`);
+  }
+}
+
+export async function createAudioRoom(params: {
+  host: UserProfile;
+  title: string;
+  topic: string;
+}): Promise<AudioRoomItem> {
+  const ref = doc(collection(db, 'audio_rooms'));
+  const channelName = `bb_audio_${ref.id.slice(0, 26)}`;
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    hostId: params.host.uid,
+    hostName: params.host.name.slice(0, 100),
+    title: params.title.trim().slice(0, 120),
+    topic: params.topic.trim().slice(0, 200),
+    channelName,
+    status: 'live',
+    speakerCount: 1,
+    listenerCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.host.avatarFileId) payload.hostAvatarFileId = params.host.avatarFileId;
+
+  try {
+    await setDoc(ref, payload);
+    const pPayload: Record<string, unknown> = {
+      uid: params.host.uid,
+      name: params.host.name.slice(0, 100),
+      role: 'host',
+      handRaised: false,
+      muted: false,
+      joinedAt: serverTimestamp(),
+    };
+    if (params.host.avatarFileId) pPayload.avatarFileId = params.host.avatarFileId;
+    await setDoc(doc(db, 'audio_rooms', ref.id, 'participants', params.host.uid), pPayload);
+    return { ...(payload as unknown as AudioRoomItem), createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `audio_rooms/${ref.id}`);
+  }
+}
+
+export async function joinAudioRoom(
+  roomId: string,
+  user: UserProfile,
+  asHost = false
+): Promise<void> {
+  const pRef = doc(db, 'audio_rooms', roomId, 'participants', user.uid);
+  const existing = await getDoc(pRef);
+  const role: AudioRoomParticipant['role'] = asHost ? 'host' : 'listener';
+  const payload: Record<string, unknown> = {
+    uid: user.uid,
+    name: user.name.slice(0, 100),
+    role,
+    handRaised: false,
+    muted: !asHost,
+    joinedAt: serverTimestamp(),
+  };
+  if (user.avatarFileId) payload.avatarFileId = user.avatarFileId;
+  try {
+    await setDoc(pRef, payload);
+    if (!existing.exists() && !asHost) {
+      await updateDoc(doc(db, 'audio_rooms', roomId), {
+        listenerCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `audio_rooms/${roomId}/participants/${user.uid}`);
+  }
+}
+
+export async function leaveAudioRoom(roomId: string, uid: string): Promise<void> {
+  try {
+    const pRef = doc(db, 'audio_rooms', roomId, 'participants', uid);
+    const snap = await getDoc(pRef);
+    if (snap.exists()) {
+      const data = snap.data() as AudioRoomParticipant;
+      await deleteDoc(pRef);
+      await updateDoc(doc(db, 'audio_rooms', roomId), {
+        ...(data.role === 'listener'
+          ? { listenerCount: increment(-1) }
+          : { speakerCount: increment(-1) }),
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
+  } catch {
+    // non-blocking cleanup
+  }
+}
+
+export async function updateAudioParticipantRole(
+  roomId: string,
+  targetUid: string,
+  nextRole: 'speaker' | 'listener'
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'audio_rooms', roomId, 'participants', targetUid), {
+      role: nextRole,
+      handRaised: false,
+      muted: nextRole === 'listener',
+    });
+    await updateDoc(doc(db, 'audio_rooms', roomId), {
+      speakerCount: increment(nextRole === 'speaker' ? 1 : -1),
+      listenerCount: increment(nextRole === 'speaker' ? -1 : 1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `audio_rooms/${roomId}/participants/${targetUid}`);
+  }
+}
+
+export async function toggleAudioHandRaise(
+  roomId: string,
+  uid: string,
+  handRaised: boolean
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'audio_rooms', roomId, 'participants', uid), { handRaised });
+  } catch {
+    // best effort
+  }
+}
+
+export async function toggleAudioMute(roomId: string, uid: string, muted: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'audio_rooms', roomId, 'participants', uid), { muted });
+  } catch {
+    // best effort
+  }
+}
+
+export async function endAudioRoom(roomId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'audio_rooms', roomId), {
+      status: 'ended',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `audio_rooms/${roomId}`);
+  }
+}
+
+export async function saveAiThreadMessage(
+  uid: string,
+  msg: { role: 'user' | 'assistant'; text: string; mediaFileId?: string; persona?: string }
+): Promise<AiMessage> {
+  const ref = doc(collection(db, 'users', uid, 'ai_messages'));
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    role: msg.role,
+    text: msg.text.slice(0, 5000),
+    createdAt: serverTimestamp(),
+  };
+  if (msg.mediaFileId) payload.mediaFileId = msg.mediaFileId.slice(0, 256);
+  if (msg.persona) payload.persona = msg.persona.slice(0, 40);
+  try {
+    await setDoc(ref, payload);
+    return { ...(payload as unknown as AiMessage), createdAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/ai_messages/${ref.id}`);
+  }
+}
+
+export async function clearAiThread(uid: string): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, 'users', uid, 'ai_messages'));
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/ai_messages`);
+  }
+}
+
+export async function createStoryHighlight(params: {
+  uid: string;
+  title: string;
+  storyIds: string[];
+  coverFileId?: string;
+}): Promise<StoryHighlight> {
+  const ref = doc(collection(db, 'users', params.uid, 'highlights'));
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    uid: params.uid,
+    title: params.title.trim().slice(0, 60),
+    storyIds: params.storyIds.slice(0, 50),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.coverFileId) payload.coverFileId = params.coverFileId.slice(0, 256);
+  try {
+    await setDoc(ref, payload);
+    return { ...(payload as unknown as StoryHighlight), createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `users/${params.uid}/highlights/${ref.id}`);
+  }
+}
+
+export async function deleteStoryHighlight(uid: string, highlightId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'highlights', highlightId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/highlights/${highlightId}`);
+  }
+}
+
+export async function sendBanglabookStars(params: {
+  sender: UserProfile;
+  recipientId: string;
+  recipientName: string;
+  targetType: 'live' | 'reel' | 'post';
+  targetId: string;
+  amount: number;
+}): Promise<StarTransaction> {
+  const safeAmount = Math.max(1, Math.min(10000, Math.round(params.amount)));
+  const ref = doc(collection(db, 'star_transactions'));
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    senderId: params.sender.uid,
+    senderName: params.sender.name.slice(0, 100),
+    recipientId: params.recipientId,
+    recipientName: params.recipientName.slice(0, 100),
+    targetType: params.targetType,
+    targetId: params.targetId,
+    amount: safeAmount,
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(ref, payload);
+    await updateDoc(doc(db, 'users', params.recipientId), {
+      starBalance: increment(safeAmount),
+      updatedAt: serverTimestamp(),
+    });
+    if (params.targetType === 'live') {
+      await updateDoc(doc(db, 'live_streams', params.targetId), {
+        starCount: increment(safeAmount),
+        updatedAt: serverTimestamp(),
+      });
+      await addLiveComment({
+        streamId: params.targetId,
+        author: params.sender,
+        text: `Sent ${safeAmount} Banglabook Stars ⭐!`,
+        isStarGift: true,
+        starAmount: safeAmount,
+      });
+    }
+    if (params.recipientId !== params.sender.uid) {
+      await createNotification({
+        recipientId: params.recipientId,
+        actor: params.sender,
+        type: 'stars',
+        targetId: params.targetId,
+        targetType: params.targetType === 'live' ? 'live' : 'post',
+        message: `${params.sender.name} sent you ${safeAmount} Stars ⭐!`,
+      });
+    }
+    return { ...(payload as unknown as StarTransaction), createdAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `star_transactions/${ref.id}`);
+  }
+}
+
+export async function submitVerificationRequest(params: {
+  uid: string;
+  name: string;
+  targetType: 'user' | 'page';
+  targetId: string;
+  category: string;
+  reason: string;
+}): Promise<VerificationRequest> {
+  const ref = doc(collection(db, 'verification_requests'));
+  const payload: Record<string, unknown> = {
+    id: ref.id,
+    uid: params.uid,
+    name: params.name.trim().slice(0, 100),
+    targetType: params.targetType,
+    targetId: params.targetId,
+    category: params.category.trim().slice(0, 60),
+    reason: params.reason.trim().slice(0, 500),
+    status: 'pending',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(ref, payload);
+    return { ...(payload as unknown as VerificationRequest), createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `verification_requests/${ref.id}`);
+  }
+}
+
+export async function reviewVerificationRequest(params: {
+  request: VerificationRequest;
+  status: 'approved' | 'rejected';
+}): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'verification_requests', params.request.id), {
+      status: params.status,
+      updatedAt: serverTimestamp(),
+    });
+    const col = params.request.targetType === 'page' ? 'pages' : 'users';
+    await updateDoc(doc(db, col, params.request.targetId), {
+      isVerified: params.status === 'approved',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `verification_requests/${params.request.id}`);
+  }
+}
+
+export async function toggleVerifiedDirect(
+  targetType: 'user' | 'page',
+  targetId: string,
+  isVerified: boolean
+): Promise<void> {
+  const col = targetType === 'page' ? 'pages' : 'users';
+  try {
+    await updateDoc(doc(db, col, targetId), {
+      isVerified,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${col}/${targetId}`);
+  }
+}
+
+export async function upsertUserSession(
+  uid: string,
+  session: Pick<UserSessionInfo, 'id' | 'deviceLabel' | 'browser' | 'platform'>
+): Promise<void> {
+  const ref = doc(db, 'users', uid, 'sessions', session.id);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        deviceLabel: session.deviceLabel.slice(0, 120),
+        lastActiveAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: session.id,
+        uid,
+        deviceLabel: session.deviceLabel.slice(0, 120),
+        browser: session.browser.slice(0, 80),
+        platform: session.platform.slice(0, 80),
+        revoked: false,
+        lastActiveAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // non-blocking session heartbeat
+  }
+}
+
+export async function revokeUserSession(uid: string, sessionId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
+      revoked: true,
+      lastActiveAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/sessions/${sessionId}`);
+  }
+}
+
+export async function exportUserInformationJson(uid: string): Promise<Record<string, unknown>> {
+  try {
+    const [
+      profileSnap,
+      privateSnap,
+      posts,
+      storiesSnap,
+      savedSnap,
+      highlightsSnap,
+      starsSentSnap,
+      starsRecSnap,
+      sessionsSnap,
+    ] = await Promise.all([
+      getDoc(doc(db, 'users', uid)),
+      getDoc(doc(db, 'users_private', uid)),
+      fetchUserPostsForProfile(uid, uid, true),
+      getDocs(query(collection(db, 'stories'), where('authorId', '==', uid), limit(100))),
+      getDocs(collection(db, 'users', uid, 'saved_items')),
+      getDocs(collection(db, 'users', uid, 'highlights')),
+      getDocs(query(collection(db, 'star_transactions'), where('senderId', '==', uid), limit(100))),
+      getDocs(query(collection(db, 'star_transactions'), where('recipientId', '==', uid), limit(100))),
+      getDocs(collection(db, 'users', uid, 'sessions')),
+    ]);
+
+    return {
+      exportedAt: new Date().toISOString(),
+      platform: 'Banglabook',
+      profile: profileSnap.exists() ? profileSnap.data() : null,
+      account: privateSnap.exists() ? privateSnap.data() : null,
+      posts,
+      stories: storiesSnap.docs.map((d) => d.data()),
+      highlights: highlightsSnap.docs.map((d) => d.data()),
+      savedItems: savedSnap.docs.map((d) => d.data()),
+      starsSent: starsSentSnap.docs.map((d) => d.data()),
+      starsReceived: starsRecSnap.docs.map((d) => d.data()),
+      activeSessions: sessionsSnap.docs.map((d) => d.data()),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+}
+
 
 

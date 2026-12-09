@@ -8,12 +8,18 @@ import {
   ChevronRight,
   Clapperboard,
   Flag,
+  History,
   MessageCircle,
+  Mic,
+  Radio,
   Settings,
   ShoppingBag,
+  Sparkles,
+  Star,
   Tv,
   Users,
   UsersRound,
+  Video,
 } from 'lucide-react';
 import { collection, getDocs, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -21,10 +27,11 @@ import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
 import { PostComposer } from '../components/PostComposer';
 import { StoriesBar } from '../components/StoriesBar';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
-import type { Post } from '../types/banglabook';
-import { canViewPost, timestampToMs } from '../utils/banglabookLogic';
+import type { LiveStreamItem, Post } from '../types/banglabook';
+import { canViewPost, isPostPublishedNow, timestampToMs } from '../utils/banglabookLogic';
 import { t } from '../utils/i18n';
 
 export function HomeFeedPage() {
@@ -34,6 +41,7 @@ export function HomeFeedPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [publicPosts, setPublicPosts] = useState<Post[]>([]);
   const [extraPosts, setExtraPosts] = useState<Post[]>([]);
+  const [liveStreams, setLiveStreams] = useState<LiveStreamItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -49,6 +57,21 @@ export function HomeFeedPage() {
         setLoading(false);
         handleFirestoreError(err, OperationType.LIST, 'posts');
       }
+    );
+    return unsub;
+  }, [authReady, profile]);
+
+  useEffect(() => {
+    if (!authReady || !profile) return;
+    const unsub = onSnapshot(
+      query(collection(db, 'live_streams'), orderBy('createdAt', 'desc'), limit(15)),
+      (snap) => {
+        const items = snap.docs
+          .map((d) => d.data() as LiveStreamItem)
+          .filter((s) => s.status === 'live');
+        setLiveStreams(items);
+      },
+      () => setLiveStreams([])
     );
     return unsub;
   }, [authReady, profile]);
@@ -95,7 +118,10 @@ export function HomeFeedPage() {
   const mergedFeed = useMemo(() => {
     const byId = new Map<string, Post>();
     for (const p of [...publicPosts, ...extraPosts]) {
-      if (canViewPost(p, profile?.uid, acceptedFriendIds)) {
+      if (
+        canViewPost(p, profile?.uid, acceptedFriendIds) &&
+        isPostPublishedNow(p, profile?.uid)
+      ) {
         byId.set(p.id, p);
       }
     }
@@ -117,6 +143,10 @@ export function HomeFeedPage() {
 
   const shortcuts = [
     { to: '/friends', label: t(language, 'friends'), icon: Users, color: 'text-[#0866FF]' },
+    { to: '/live', label: 'Banglabook Live', icon: Radio, color: 'text-[#F33E58]' },
+    { to: '/rooms', label: 'Video Rooms', icon: Video, color: 'text-[#8B5CF6]' },
+    { to: '/audio-rooms', label: 'Audio Rooms', icon: Mic, color: 'text-[#10B981]' },
+    { to: '/ai-talk', label: 'Banglabook AI Talk', icon: Sparkles, color: 'text-[#0866FF]' },
     { to: '/watch', label: t(language, 'watch'), icon: Tv, color: 'text-[#0866FF]' },
     { to: '/reels', label: t(language, 'reels'), icon: Clapperboard, color: 'text-[#F33E58]' },
     { to: '/marketplace', label: t(language, 'marketplace'), icon: ShoppingBag, color: 'text-[#0866FF]' },
@@ -124,6 +154,8 @@ export function HomeFeedPage() {
     { to: '/pages', label: t(language, 'pages'), icon: Flag, color: 'text-[#F59E0B]' },
     { to: '/saved', label: t(language, 'saved'), icon: Bookmark, color: 'text-[#9333EA]' },
     { to: '/memories', label: t(language, 'memories'), icon: CalendarHeart, color: 'text-[#0866FF]' },
+    { to: '/archive', label: 'Story Archive', icon: History, color: 'text-[#0EA5E9]' },
+    { to: '/monetization', label: 'Stars & Earnings', icon: Star, color: 'text-[#F59E0B]' },
     { to: '/messages', label: t(language, 'messenger'), icon: MessageCircle, color: 'text-[#0866FF]' },
     { to: '/notifications', label: t(language, 'notifications'), icon: Bell, color: 'text-[#F33E58]' },
     { to: '/settings', label: t(language, 'settings'), icon: Settings, color: 'text-[#65676B]' },
@@ -194,6 +226,47 @@ export function HomeFeedPage() {
 
       {/* Center News Feed */}
       <div className="flex-1 max-w-[680px] mx-auto min-w-0">
+        {liveStreams.length > 0 && (
+          <section
+            aria-label="Live broadcasts"
+            className="mb-4 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 p-3"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E41E3F] text-white text-[11px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  LIVE NOW
+                </span>
+                <span className="text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8]">
+                  {liveStreams.length} active {liveStreams.length === 1 ? 'stream' : 'streams'}
+                </span>
+              </div>
+              <Link to="/live" className="text-xs font-semibold text-[#0866FF] hover:underline">
+                Go Live
+              </Link>
+            </div>
+            <div className="flex items-center gap-2.5 overflow-x-auto pb-1">
+              {liveStreams.map((stream) => (
+                <Link
+                  key={stream.id}
+                  to={`/live/${stream.id}`}
+                  className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#F0F2F5] dark:bg-[#3A3B3C] hover:bg-[#E4E6EB] dark:hover:bg-[#4E4F50] border border-[#E41E3F]/30 transition-colors max-w-[230px]"
+                >
+                  <Avatar name={stream.pageName || stream.hostName} fileId={stream.hostAvatarFileId} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#050505] dark:text-[#E4E6EB] truncate">
+                      {stream.title}
+                    </p>
+                    <p className="text-[11px] text-[#65676B] dark:text-[#B0B3B8] truncate">
+                      {stream.pageName || stream.hostName} · {stream.viewerCount} watching
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
         <StoriesBar />
         <PostComposer
           onPostCreated={(created) => {
@@ -280,8 +353,9 @@ export function HomeFeedPage() {
                   >
                     <Avatar name={u.name} fileId={u.avatarFileId} size="sm" online={isOnline} />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-[#050505] dark:text-[#E4E6EB] truncate">
-                        {u.name}
+                      <p className="text-sm font-medium text-[#050505] dark:text-[#E4E6EB] truncate flex items-center gap-1">
+                        <span className="truncate">{u.name}</span>
+                        {u.isVerified && <VerifiedBadge className="w-3.5 h-3.5" />}
                       </p>
                     </div>
                   </button>

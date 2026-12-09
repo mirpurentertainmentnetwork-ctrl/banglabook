@@ -9,6 +9,7 @@ export interface MediaAttachment {
   type: MediaKind;
   mimeType: string;
   telegramMessageId: number;
+  chunkMessageIds?: number[];
 }
 
 export interface ReactionCounts {
@@ -19,6 +20,28 @@ export interface ReactionCounts {
   wow?: number;
   sad?: number;
   angry?: number;
+}
+
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: number;
+}
+
+export interface PostPoll {
+  question: string;
+  options: PollOption[];
+  votedUids: string[];
+  votesByUid?: Record<string, string>;
+  expiresAtMs?: number;
+}
+
+export interface LinkPreviewData {
+  url: string;
+  title: string;
+  description: string;
+  image?: string;
+  siteName?: string;
 }
 
 export interface UserProfile {
@@ -37,6 +60,8 @@ export interface UserProfile {
   language?: LanguageCode;
   theme?: ThemeMode;
   visibility: 'public';
+  isVerified?: boolean;
+  starBalance?: number;
   lastActiveAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -57,11 +82,15 @@ export interface Post {
   authorId: string;
   authorName: string;
   authorAvatarFileId?: string;
+  authorVerified?: boolean;
   text: string;
   media: MediaAttachment[];
   hasVideo: boolean;
   feeling?: string;
   audience: AudienceType;
+  poll?: PostPoll;
+  linkPreview?: LinkPreviewData;
+  scheduledAtMs?: number;
   sharedPostId?: string;
   sharedPostAuthorName?: string;
   sharedPostText?: string;
@@ -92,6 +121,7 @@ export interface PostComment {
   authorAvatarFileId?: string;
   text: string;
   imageFileId?: string;
+  stickerId?: string;
   parentCommentId?: string;
   createdAt?: unknown;
 }
@@ -101,12 +131,23 @@ export interface Story {
   authorId: string;
   authorName: string;
   authorAvatarFileId?: string;
-  type: 'image' | 'text';
+  type: 'image' | 'video' | 'text';
   text: string;
   bgColor: string;
   mediaFileId?: string;
   telegramMessageId?: number;
+  viewers?: string[];
   createdAt?: unknown;
+}
+
+export interface StoryHighlight {
+  id: string;
+  uid: string;
+  title: string;
+  coverFileId?: string;
+  storyIds: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface Conversation {
@@ -119,6 +160,12 @@ export interface Conversation {
   lastSenderId?: string;
   unreadBy: string[];
   typingBy: Record<string, boolean>;
+  themeColor?: string;
+  quickEmoji?: string;
+  nicknames?: Record<string, string>;
+  vanishMode?: boolean;
+  pinnedMessageId?: string;
+  pinnedMessageText?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -130,6 +177,15 @@ export interface ChatMessage {
   mediaFileId?: string;
   mediaType: '' | MediaKind;
   telegramMessageId?: number;
+  stickerId?: string;
+  isVideoNote?: boolean;
+  audioDurationSec?: number;
+  replyToId?: string;
+  replyToText?: string;
+  replyToSenderId?: string;
+  forwardedFrom?: string;
+  deletedForEveryone?: boolean;
+  readAtMs?: number;
   readBy: string[];
   createdAt?: unknown;
 }
@@ -140,9 +196,9 @@ export interface NotificationItem {
   actorId: string;
   actorName: string;
   actorAvatarFileId?: string;
-  type: 'friend_request' | 'friend_accept' | 'reaction' | 'comment' | 'share' | 'message';
+  type: 'friend_request' | 'friend_accept' | 'reaction' | 'comment' | 'share' | 'message' | 'call' | 'stars' | 'verified' | 'live';
   targetId: string;
-  targetType: 'post' | 'user' | 'conversation';
+  targetType: 'post' | 'user' | 'conversation' | 'call' | 'live' | 'room' | 'profile';
   message: string;
   read: boolean;
   createdAt?: unknown;
@@ -220,6 +276,7 @@ export interface GroupPost {
   authorAvatarFileId?: string;
   text: string;
   media: MediaAttachment[];
+  poll?: PostPoll;
   status?: 'approved' | 'pending';
   telegramBackupMessageId?: number;
   createdAt?: unknown;
@@ -238,6 +295,7 @@ export interface BanglabookPage {
   coverFileId?: string;
   coverTelegramMessageId?: number;
   followerCount: number;
+  isVerified?: boolean;
   visibility: 'public';
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -324,4 +382,183 @@ export interface VideoComment {
 export interface SavedVideo {
   videoId: string;
   savedAt?: unknown;
+}
+
+export type CallType = 'audio' | 'video';
+export type CallStatus = 'ringing' | 'active' | 'ended' | 'declined' | 'missed';
+
+export interface CallSession {
+  id: string;
+  callerId: string;
+  callerName: string;
+  callerAvatarFileId?: string;
+  calleeId: string;
+  calleeName: string;
+  calleeAvatarFileId?: string;
+  participants: [string, string];
+  channelName: string;
+  callType: CallType;
+  status: CallStatus;
+  durationSec: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RoomItem {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostAvatarFileId?: string;
+  title: string;
+  topic: string;
+  channelName: string;
+  roomType: 'video' | 'audio';
+  status: 'active' | 'ended';
+  participantCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RoomParticipant {
+  uid: string;
+  name: string;
+  avatarFileId?: string;
+  agoraUid: number;
+  muted: boolean;
+  cameraOn: boolean;
+  handRaised: boolean;
+  joinedAt?: unknown;
+}
+
+export interface RoomMessage {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt?: unknown;
+}
+
+export interface LiveStreamItem {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostAvatarFileId?: string;
+  pageId?: string;
+  pageName?: string;
+  title: string;
+  channelName: string;
+  status: 'live' | 'ended';
+  viewerCount: number;
+  starCount: number;
+  replayVideoId?: string;
+  replayFileId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface LiveComment {
+  id: string;
+  streamId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarFileId?: string;
+  text: string;
+  isStarGift?: boolean;
+  starAmount?: number;
+  createdAt?: unknown;
+}
+
+export interface LiveReaction {
+  id: string;
+  streamId: string;
+  userId: string;
+  emoji: string;
+  createdAt?: unknown;
+}
+
+export interface LiveCoHostRequest {
+  uid: string;
+  name: string;
+  avatarFileId?: string;
+  status: 'requested' | 'accepted' | 'declined';
+  createdAt?: unknown;
+}
+
+export interface AudioRoomItem {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostAvatarFileId?: string;
+  title: string;
+  topic: string;
+  channelName: string;
+  status: 'live' | 'ended';
+  speakerCount: number;
+  listenerCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AudioRoomParticipant {
+  uid: string;
+  name: string;
+  avatarFileId?: string;
+  role: 'host' | 'speaker' | 'listener';
+  handRaised: boolean;
+  muted: boolean;
+  joinedAt?: unknown;
+}
+
+export interface AiMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  mediaFileId?: string;
+  persona?: string;
+  createdAt?: unknown;
+}
+
+export interface UserSessionInfo {
+  id: string;
+  uid: string;
+  deviceLabel: string;
+  browser: string;
+  platform: string;
+  revoked: boolean;
+  lastActiveAt?: unknown;
+  createdAt?: unknown;
+}
+
+export interface StarTransaction {
+  id: string;
+  senderId: string;
+  senderName: string;
+  recipientId: string;
+  recipientName: string;
+  targetType: 'live' | 'reel' | 'post';
+  targetId: string;
+  amount: number;
+  createdAt?: unknown;
+}
+
+export interface VerificationRequest {
+  id: string;
+  uid: string;
+  name: string;
+  targetType: 'user' | 'page';
+  targetId: string;
+  category: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RecentAccountRecord {
+  uid: string;
+  email: string;
+  name: string;
+  avatarFileId?: string;
+  lastSignedInMs: number;
 }

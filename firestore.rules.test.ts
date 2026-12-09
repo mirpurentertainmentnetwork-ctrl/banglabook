@@ -35,11 +35,20 @@ test('firestore.rules covers every collection defined in firebase-blueprint.json
     'match /saved_videos/\\{videoId\\}',
     'match /saved_items/\\{savedId\\}',
     'match /videos/\\{videoId\\}',
+    'match /calls/\\{callId\\}',
+    'match /rooms/\\{roomId\\}',
+    'match /live_streams/\\{streamId\\}',
+    'match /audio_rooms/\\{roomId\\}',
+    'match /ai_messages/\\{msgId\\}',
+    'match /sessions/\\{sessionId\\}',
+    'match /highlights/\\{highlightId\\}',
+    'match /star_transactions/\\{txId\\}',
+    'match /verification_requests/\\{reqId\\}',
   ];
   for (const pattern of collectionNames) {
     assert.match(rulesText, new RegExp(pattern), `Missing rule block for ${pattern}`);
   }
-  assert.ok(Object.keys(blueprint.firestore).length >= 15);
+  assert.ok(Object.keys(blueprint.firestore).length >= 20);
 });
 
 test('firestore.rules enforces PII isolation and server timestamps', () => {
@@ -47,4 +56,14 @@ test('firestore.rules enforces PII isolation and server timestamps', () => {
   assert.match(rulesText, /incoming\(\)\.createdAt == request\.time/);
   assert.match(rulesText, /incoming\(\)\.updatedAt == request\.time/);
   assert.doesNotMatch(rulesText, /allow read:\s*if isSignedIn\(\);/);
+});
+
+test('firestore.rules allows orderBy-only list queries for public discovery collections', () => {
+  for (const col of ['posts', 'stories', 'listings', 'marketplace_listings', 'groups', 'pages', 'videos', 'rooms', 'live_streams', 'audio_rooms']) {
+    assert.match(
+      rulesText,
+      new RegExp(`match \\/${col}\\/\\{[^}]+\\}[\\s\\S]*?allow list: if isSignedIn\\(\\);`),
+      `Expected ${col} allow list rule to allow signed-in queries without unqueried resource.data constraints`
+    );
+  }
 });

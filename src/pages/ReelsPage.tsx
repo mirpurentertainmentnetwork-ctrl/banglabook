@@ -13,6 +13,7 @@ import {
   Plus,
   Send,
   Share2,
+  Star,
   ThumbsUp,
   Trash2,
   Tv,
@@ -23,6 +24,7 @@ import {
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Avatar } from '../components/Avatar';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { VideoUploadModal } from '../components/VideoUploadModal';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -31,6 +33,7 @@ import {
   deleteVideoAndMedia,
   deleteVideoComment,
   incrementVideoView,
+  sendBanglabookStars,
   shareVideoToFeed,
   toggleSavedVideo,
   toggleVideoReaction,
@@ -84,6 +87,8 @@ function ReelFrame({
   const [localCounts, setLocalCounts] = useState(reel.reactionCounts);
   const [sharing, setSharing] = useState(false);
   const [sharedDone, setSharedDone] = useState(false);
+  const [sendingStars, setSendingStars] = useState(false);
+  const [starNotice, setStarNotice] = useState('');
 
   useEffect(() => {
     setLocalCounts(reel.reactionCounts);
@@ -200,6 +205,25 @@ function ReelFrame({
     onDeleted(reel.id);
   }
 
+  async function handleSendStars() {
+    if (!profile || sendingStars || isAuthor) return;
+    setSendingStars(true);
+    try {
+      await sendBanglabookStars({
+        sender: profile,
+        recipientId: reel.authorId,
+        recipientName: authorName,
+        targetType: 'reel',
+        targetId: reel.id,
+        amount: 25,
+      });
+      setStarNotice('+25 ⭐');
+      window.setTimeout(() => setStarNotice(''), 2500);
+    } finally {
+      setSendingStars(false);
+    }
+  }
+
   return (
     <div
       ref={containerRef}
@@ -283,9 +307,10 @@ function ReelFrame({
             <div className="min-w-0">
               <Link
                 to={`/profile/${reel.authorId}`}
-                className="text-sm font-bold text-white hover:underline block truncate"
+                className="text-sm font-bold text-white hover:underline inline-flex items-center gap-1 max-w-full"
               >
-                {authorName}
+                <span className="truncate">{authorName}</span>
+                {author?.isVerified && <VerifiedBadge className="w-3.5 h-3.5" />}
               </Link>
               <span className="text-[11px] text-white/75 flex items-center gap-1 tabular-nums">
                 <Eye className="w-3 h-3" />
@@ -382,6 +407,23 @@ function ReelFrame({
             </span>
             <span className="text-[11px] font-bold">{sharedDone ? 'Shared!' : 'Share'}</span>
           </button>
+
+          {!isAuthor && profile && (
+            <button
+              type="button"
+              disabled={sendingStars}
+              onClick={handleSendStars}
+              aria-label="Send 25 Banglabook Stars"
+              className="flex flex-col items-center gap-1 group disabled:opacity-50"
+            >
+              <span className="w-10 h-10 rounded-full bg-[#F59E0B]/85 hover:bg-[#F59E0B] text-white flex items-center justify-center shadow-lg">
+                <Star className="w-5 h-5 fill-current" />
+              </span>
+              <span className="text-[11px] font-bold text-[#FCD34D]">
+                {starNotice || 'Stars ⭐'}
+              </span>
+            </button>
+          )}
 
           {isAuthor && (
             <button

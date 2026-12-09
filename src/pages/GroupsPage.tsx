@@ -1,20 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
+  BarChart2,
   Check,
   Clock,
   Globe,
   ImagePlus,
   Lock,
   Plus,
+  Radio,
   ShieldCheck,
   Trash2,
   UsersRound,
+  Video,
   X,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Avatar } from '../components/Avatar';
+import { PollCard } from '../components/PollCard';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { uploadMediaFile } from '../services/api';
@@ -26,23 +31,28 @@ import {
   joinGroup,
   leaveGroup,
   toggleGroupApprovalSetting,
+  voteOnGroupPoll,
 } from '../services/firestoreService';
-import type { GroupItem, GroupMember, GroupPost, MediaAttachment } from '../types/banglabook';
-import { formatRelativeTime, getMediaUrl, timestampToMs } from '../utils/banglabookLogic';
+import type { GroupItem, GroupMember, GroupPost, MediaAttachment, PostPoll } from '../types/banglabook';
+import { formatRelativeTime, getMediaUrl, timestampToMs, validatePollInput } from '../utils/banglabookLogic';
 import { t } from '../utils/i18n';
 
 export function GroupsPage() {
+  const { groupId: routeGroupId } = useParams<{ groupId?: string }>();
   const { profile, authReady } = useAuth();
   const { language, usersById } = useApp();
 
   const [groups, setGroups] = useState<GroupItem[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(routeGroupId || '');
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [groupPosts, setGroupPosts] = useState<GroupPost[]>([]);
   const [activeTab, setActiveTab] = useState<'feed' | 'members' | 'pending'>('feed');
 
   const [postText, setPostText] = useState('');
   const [postPhotos, setPostPhotos] = useState<File[]>([]);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
   const [posting, setPosting] = useState(false);
   const [pendingNotice, setPendingNotice] = useState('');
 
@@ -57,6 +67,12 @@ export function GroupsPage() {
   const [createError, setCreateError] = useState('');
 
   useEffect(() => {
+    if (routeGroupId) {
+      setSelectedGroupId(routeGroupId);
+    }
+  }, [routeGroupId]);
+
+  useEffect(() => {
     if (!authReady || !profile) return;
     const unsub = onSnapshot(
       query(collection(db, 'groups'), orderBy('createdAt', 'desc'), limit(40)),
@@ -64,6 +80,7 @@ export function GroupsPage() {
         const list = snap.docs.map((d) => d.data() as GroupItem);
         setGroups(list);
         setSelectedGroupId((prev) => {
+          if (routeGroupId && list.some((g) => g.id === routeGroupId)) return routeGroupId;
           if (prev && list.some((g) => g.id === prev)) return prev;
           return list[0]?.id || '';
         });
@@ -71,7 +88,7 @@ export function GroupsPage() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'groups')
     );
     return unsub;
-  }, [authReady, profile]);
+  }, [authReady, profile, routeGroupId]);
 
   const selectedGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || null,
@@ -173,9 +190,16 @@ export function GroupsPage() {
     }
   }
 
+  const pollCheck = useMemo(
+    () => (pollOpen ? validatePollInput(pollQuestion, pollOptions) : null),
+    [pollOpen, pollQuestion, pollOptions]
+  );
+
   async function handlePostInGroup(e: React.FormEvent) {
     e.preventDefault();
-    if (!profile || !selectedGroup || (!postText.trim() && postPhotos.length === 0)) return;
+    if (!profile || !selectedGroup) return;
+    if (pollOpen && (!pollCheck || !pollCheck.valid)) return;
+    if (!postText.trim() && postPhotos.length === 0 && !pollOpen) return;
     setPosting(true);
     setPendingNotice('');
     try {
@@ -184,16 +208,33 @@ export function GroupsPage() {
         const res = await uploadMediaFile(f, 'group');
         uploaded.push(res);
       }
+      let poll: PostPoll | undefined;
+      if (pollOpen && pollCheck?.valid) {
+        poll = {
+          question: pollQuestion.trim().slice(0, 200),
+          options: pollCheck.cleanOptions.map((optText, idx) => ({
+            id: `opt_${idx + 1}`,
+            text: optText.slice(0, 120),
+            votes: 0,
+          })),
+          votedUids: [],
+          votesByUid: {},
+        };
+      }
       const needsApproval = Boolean(selectedGroup.requiresPostApproval && !isAdmin);
       await createGroupPost({
         groupId: selectedGroup.id,
         author: profile,
         text: postText,
         media: uploaded,
+        poll,
         status: needsApproval ? 'pending' : 'approved',
       });
       setPostText('');
       setPostPhotos([]);
+      setPollOpen(false);
+      setPollQuestion('');
+      setPollOptions(['', '']);
       if (needsApproval) {
         setPendingNotice('Your post has been submitted and is awaiting admin approval.');
       }
@@ -315,6 +356,25 @@ export function GroupsPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {isMember && (
+                        <>
+                          <Link
+                            to="/rooms"
+                            className="px-3 py-2 rounded-lg bg-[#E7F3FF] dark:bg-[#0866FF]/20 text-[#0866FF] text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Video className="w-4 h-4" />
+                            <span>Start Group Call</span>
+                          </Link>
+                          <Link
+                            to="/live"
+                            className="px-3 py-2 rounded-lg bg-[#FDE8EC] dark:bg-[#E41E3F]/20 text-[#E41E3F] text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Radio className="w-4 h-4" />
+                            <span>Go Live</span>
+                          </Link>
+                        </>
+                      )}
+
                       {isAdmin && (
                         <button
                           type="button"
@@ -438,31 +498,102 @@ export function GroupsPage() {
                         </div>
                       )}
 
+                      {pollOpen && (
+                        <div className="rounded-xl border border-[#0866FF]/30 bg-[#F7F8FA] dark:bg-[#18191A] p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-[#0866FF]">Group Poll</span>
+                            <button
+                              type="button"
+                              onClick={() => setPollOpen(false)}
+                              className="text-xs text-[#65676B] hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                          <input
+                            type="text"
+                            value={pollQuestion}
+                            onChange={(e) => setPollQuestion(e.target.value)}
+                            placeholder="Ask members a question..."
+                            maxLength={200}
+                            className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#242526] text-sm text-[#050505] dark:text-[#E4E6EB] border border-black/10 dark:border-white/10"
+                          />
+                          <div className="space-y-1.5">
+                            {pollOptions.map((opt, idx) => (
+                              <input
+                                key={idx}
+                                type="text"
+                                value={opt}
+                                onChange={(e) =>
+                                  setPollOptions((prev) =>
+                                    prev.map((v, i) => (i === idx ? e.target.value : v))
+                                  )
+                                }
+                                placeholder={`Option ${idx + 1}`}
+                                maxLength={120}
+                                className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#242526] text-xs text-[#050505] dark:text-[#E4E6EB] border border-black/10 dark:border-white/10"
+                              />
+                            ))}
+                            {pollOptions.length < 4 && (
+                              <button
+                                type="button"
+                                onClick={() => setPollOptions((prev) => [...prev, ''])}
+                                className="text-xs font-semibold text-[#0866FF] hover:underline"
+                              >
+                                + Add option
+                              </button>
+                            )}
+                          </div>
+                          {pollCheck && !pollCheck.valid && (
+                            <p className="text-[11px] text-[#E41E3F]">{pollCheck.error}</p>
+                          )}
+                        </div>
+                      )}
+
                       {pendingNotice && (
                         <p className="text-xs text-[#0866FF] bg-[#E7F3FF] dark:bg-[#0866FF]/20 px-3 py-2 rounded-lg">
                           {pendingNotice}
                         </p>
                       )}
 
-                      <div className="flex items-center justify-between">
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] cursor-pointer">
-                          <ImagePlus className="w-4 h-4 text-[#45BD62]" />
-                          <span>Add photos</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            className="sr-only"
-                            onChange={(e) => {
-                              const picked = Array.from(e.target.files || []);
-                              setPostPhotos((prev) => [...prev, ...picked].slice(0, 4));
-                            }}
-                          />
-                        </label>
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="flex items-center gap-1">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-xs font-semibold text-[#65676B] dark:text-[#B0B3B8] cursor-pointer">
+                            <ImagePlus className="w-4 h-4 text-[#45BD62]" />
+                            <span>Add photos</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="sr-only"
+                              onChange={(e) => {
+                                const picked = Array.from(e.target.files || []);
+                                setPostPhotos((prev) => [...prev, ...picked].slice(0, 4));
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setPollOpen((v) => !v)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                              pollOpen
+                                ? 'bg-[#E7F3FF] dark:bg-[#0866FF]/20 text-[#0866FF]'
+                                : 'hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] text-[#65676B] dark:text-[#B0B3B8]'
+                            }`}
+                          >
+                            <BarChart2 className="w-4 h-4 text-[#0866FF]" />
+                            <span>Poll</span>
+                          </button>
+                        </div>
 
                         <button
                           type="submit"
-                          disabled={posting || (!postText.trim() && postPhotos.length === 0)}
+                          disabled={
+                            posting ||
+                            (pollOpen
+                              ? !pollCheck?.valid
+                              : !postText.trim() && postPhotos.length === 0)
+                          }
                           className="px-4 py-1.5 rounded-lg bg-[#0866FF] text-white text-xs font-semibold disabled:opacity-50"
                         >
                           {posting ? 'Posting...' : 'Post to group'}
@@ -505,9 +636,12 @@ export function GroupsPage() {
                               <div>
                                 <Link
                                   to={`/profile/${gp.authorId}`}
-                                  className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] hover:underline"
+                                  className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB] hover:underline inline-flex items-center gap-1"
                                 >
-                                  {usersById[gp.authorId]?.name || gp.authorName}
+                                  <span>{usersById[gp.authorId]?.name || gp.authorName}</span>
+                                  {usersById[gp.authorId]?.isVerified && (
+                                    <VerifiedBadge className="w-3.5 h-3.5" />
+                                  )}
                                 </Link>
                                 <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1.5">
                                   <span>{formatRelativeTime(timestampToMs(gp.createdAt), language)}</span>
@@ -536,6 +670,23 @@ export function GroupsPage() {
                             <p className="text-sm text-[#050505] dark:text-[#E4E6EB] whitespace-pre-wrap">
                               {gp.text}
                             </p>
+                          )}
+
+                          {gp.poll && (
+                            <PollCard
+                              poll={gp.poll}
+                              currentUid={profile?.uid || ''}
+                              onVote={async (optionId) => {
+                                if (!profile) return;
+                                await voteOnGroupPoll(
+                                  selectedGroup.id,
+                                  gp.id,
+                                  gp.poll!,
+                                  profile.uid,
+                                  optionId
+                                );
+                              }}
+                            />
                           )}
 
                           {gp.media && gp.media.length > 0 && (

@@ -243,10 +243,10 @@ export function VideoUploadModal({
             <label className="block border-2 border-dashed border-black/15 dark:border-white/15 hover:border-[#0866FF] rounded-xl p-8 text-center cursor-pointer bg-[#F0F2F5]/60 dark:bg-[#18191A]/50 transition-colors">
               <UploadCloud className="w-10 h-10 mx-auto text-[#0866FF] mb-2" />
               <p className="text-sm font-bold text-[#050505] dark:text-[#E4E6EB]">
-                Select MP4 or WebM video (max 50 MB)
+                Select MP4, WebM, or MOV video (no size limit)
               </p>
               <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] mt-1">
-                Uploaded directly to Telegram Channel vault with HTTP Range streaming
+                Uploaded cleanly via Telegram Channel chunked vault with HTTP Range streaming
               </p>
               <input
                 type="file"

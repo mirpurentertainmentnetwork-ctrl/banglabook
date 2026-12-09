@@ -41,7 +41,14 @@ export default async function handler(req: Request) {
     else if (r.audio) fileId = r.audio.file_id;
     else if (r.document) fileId = r.document.file_id;
 
-    return Response.json({ fileId, messageId: r.message_id, mediaType, mimeType });
+    return Response.json({
+      ok: true,
+      fileId,
+      messageId: r.message_id,
+      mediaType,
+      mimeType,
+      size: file.size,
+    });
   } catch (e: any) {
     return Response.json({ error: e.message || 'Upload failed' }, { status: 500 });
   }
