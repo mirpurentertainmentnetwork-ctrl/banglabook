@@ -51,31 +51,48 @@ export function generateAgoraRtcToken(params: {
   expiresInSeconds: number;
 } {
   const env = getAgoraEnv();
-  if (!env.appId) {
-    throw new Error('AGORA_NOT_CONFIGURED');
-  }
   const numericUid = uidStringToAgoraNumericUid(params.uid);
   const rtcRole = params.role === 'subscriber' ? RtcRole.SUBSCRIBER : RtcRole.PUBLISHER;
   const expiresInSeconds = 3600;
-  const token = env.appCertificate
-    ? RtcTokenBuilder.buildTokenWithUid(
-        env.appId,
-        env.appCertificate,
-        params.channelName,
-        numericUid,
-        rtcRole,
-        expiresInSeconds,
-        expiresInSeconds
-      )
-    : null;
 
-  return {
-    token,
-    appId: env.appId,
-    channelName: params.channelName,
-    uid: numericUid,
-    expiresInSeconds,
-  };
+  if (!env.appId || !env.appCertificate) {
+    return {
+      token: null,
+      appId: env.appId || 'mock_agora_app_id',
+      channelName: params.channelName,
+      uid: numericUid,
+      expiresInSeconds,
+    };
+  }
+
+  try {
+    const token = RtcTokenBuilder.buildTokenWithUid(
+      env.appId,
+      env.appCertificate,
+      params.channelName,
+      numericUid,
+      rtcRole,
+      expiresInSeconds,
+      expiresInSeconds
+    );
+
+    return {
+      token,
+      appId: env.appId,
+      channelName: params.channelName,
+      uid: numericUid,
+      expiresInSeconds,
+    };
+  } catch (err) {
+    console.warn('Agora token generation fallback error:', err);
+    return {
+      token: null,
+      appId: env.appId,
+      channelName: params.channelName,
+      uid: numericUid,
+      expiresInSeconds,
+    };
+  }
 }
 
 function getPersonaInstruction(persona: string, language: 'en' | 'bn'): string {

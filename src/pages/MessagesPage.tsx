@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowLeft,
   Check,
   EyeOff,
   Forward,
@@ -399,7 +400,7 @@ export function MessagesPage() {
     <div className="max-w-6xl mx-auto px-2 sm:px-4 py-4">
       <div className="h-[calc(100vh-110px)] md:h-[calc(100vh-88px)] bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 overflow-hidden grid grid-cols-1 md:grid-cols-12">
         {/* Left Thread List */}
-        <div className="md:col-span-4 border-r border-black/10 dark:border-white/10 flex flex-col overflow-hidden">
+        <div className={`${selectedUid ? 'hidden md:flex' : 'flex'} md:col-span-4 border-r border-black/10 dark:border-white/10 flex-col overflow-hidden`}>
           <div className="p-3.5 border-b border-black/10 dark:border-white/10 space-y-2.5">
             <div className="flex items-center justify-between">
               <h1 className="text-xl font-extrabold flex items-center gap-2">
@@ -570,12 +571,20 @@ export function MessagesPage() {
         </div>
 
         {/* Right Active Conversation */}
-        <div className="md:col-span-8 flex flex-col overflow-hidden">
+        <div className={`${selectedUid ? 'flex' : 'hidden md:flex'} md:col-span-8 flex-col overflow-hidden`}>
           {selectedUid === AI_THREAD_ID ? (
             <>
               <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#0866FF] to-[#8B5CF6] text-white flex items-center justify-center">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUid('')}
+                    aria-label="Back to chats"
+                    className="md:hidden p-1.5 -ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#0866FF] to-[#8B5CF6] text-white flex items-center justify-center shrink-0">
                     <Sparkles className="w-5 h-5" />
                   </div>
                   <div>
@@ -713,6 +722,14 @@ export function MessagesPage() {
               {/* Active Direct Thread Header */}
               <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUid('')}
+                    aria-label="Back to chats"
+                    className="md:hidden p-1.5 -ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
                   <Avatar name={activeUser.name} fileId={activeUser.avatarFileId} size="md" online />
                   <div className="min-w-0">
                     <p className="font-bold text-sm truncate flex items-center gap-1">
