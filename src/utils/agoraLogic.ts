@@ -81,3 +81,39 @@ export function buildReplayTitle(streamTitle: string, hostName: string): string 
   if (clean) return `${clean} (Live Replay)`;
   return `${hostName || 'Banglabook'} Live Replay`;
 }
+
+export interface AgoraCapabilityFlags {
+  appId: string;
+  configured: boolean;
+  tokenRequired: boolean;
+  convoAiConfigured: boolean;
+  aiVoiceReady: boolean;
+}
+
+export function resolveAgoraCapabilityFlags(env: {
+  appId?: string;
+  appCertificate?: string;
+  customerId?: string;
+  customerSecret?: string;
+  geminiKey?: string;
+}): AgoraCapabilityFlags {
+  const appId = (env.appId || '').trim();
+  const appCertificate = (env.appCertificate || '').trim();
+  const customerId = (env.customerId || '').trim();
+  const customerSecret = (env.customerSecret || '').trim();
+  const geminiKey = (env.geminiKey || '').trim();
+
+  const configured = Boolean(appId);
+  const tokenRequired = Boolean(appId && appCertificate);
+  const convoAiConfigured = Boolean(appId && appCertificate && customerId && customerSecret);
+  const aiVoiceReady = Boolean(geminiKey || convoAiConfigured);
+
+  return {
+    appId,
+    configured,
+    tokenRequired,
+    convoAiConfigured,
+    aiVoiceReady,
+  };
+}
+

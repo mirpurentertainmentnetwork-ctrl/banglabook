@@ -34,6 +34,7 @@ export function AiTalkPage() {
   const [persona, setPersona] = useState<PersonaKey>('general');
   const [voiceLang, setVoiceLang] = useState<'en' | 'bn'>(language);
   const [sessionActive, setSessionActive] = useState(false);
+  const [autoListen, setAutoListen] = useState(true);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [thinking, setThinking] = useState(false);
@@ -41,12 +42,24 @@ export function AiTalkPage() {
   const [promptInput, setPromptInput] = useState('');
   const [turns, setTurns] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
 
+  const turnsRef = useRef<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
+  const sessionActiveRef = useRef(false);
+  const autoListenRef = useRef(true);
   const agentIdRef = useRef<string>('');
   const agoraRef = useRef<AgoraSessionHandles | null>(null);
   const recRef = useRef<SpeechRecLike | null>(null);
 
   useEffect(() => {
+    turnsRef.current = turns;
+  }, [turns]);
+
+  useEffect(() => {
+    autoListenRef.current = autoListen;
+  }, [autoListen]);
+
+  useEffect(() => {
     return () => {
+      sessionActiveRef.current = false;
       recRef.current?.stop();
       if (agentIdRef.current) stopAiTalkSession(agentIdRef.current);
       agoraRef.current?.cleanup();
@@ -62,7 +75,12 @@ export function AiTalkPage() {
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = voiceLang === 'bn' ? 'bn-BD' : 'en-US';
     utter.onstart = () => setSpeaking(true);
-    utter.onend = () => setSpeaking(false);
+    utter.onend = () => {
+      setSpeaking(false);
+      if (sessionActiveRef.current && autoListenRef.current && !agentIdRef.current) {
+        startBrowserVoiceRecognition();
+      }
+    };
     utter.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utter);
   }
@@ -70,20 +88,26 @@ export function AiTalkPage() {
   async function processUserTurn(userText: string) {
     if (!profile || !userText.trim()) return;
     const clean = userText.trim();
-    const nextHistory = [...turns, { role: 'user' as const, text: clean }];
+    const prevTurns = turnsRef.current;
+    const nextHistory = [...prevTurns, { role: 'user' as const, text: clean }];
+    turnsRef.current = nextHistory;
     setTurns(nextHistory);
     setThinking(true);
     try {
-      await saveAiThreadMessage(profile.uid, { role: 'user', text: clean, persona });
+      await saveAiThreadMessage(profile.uid, { role: 'user', text: clean, persona }).catch(() => undefined);
       const res = await sendAiChatMessage({
         message: clean,
-        history: turns.slice(-8),
+        history: prevTurns.slice(-8),
         persona,
         language: voiceLang,
         voiceMode: true,
       });
-      setTurns((prev) => [...prev, { role: 'assistant', text: res.reply }]);
-      await saveAiThreadMessage(profile.uid, { role: 'assistant', text: res.reply, persona });
+      setTurns((prev) => {
+        const updated = [...prev, { role: 'assistant' as const, text: res.reply }];
+        turnsRef.current = updated;
+        return updated;
+      });
+      await saveAiThreadMessage(profile.uid, { role: 'assistant', text: res.reply, persona }).catch(() => undefined);
       speakText(res.reply);
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'AI response error.');
@@ -99,8 +123,17 @@ export function AiTalkPage() {
     };
     const RecCtor = Win.SpeechRecognition || Win.webkitSpeechRecognition;
     if (!RecCtor) {
-      setStatusMsg('Browser speech recognition unavailable here — type below to talk with Gemini AI.');
+      setStatusMsg(
+        voiceLang === 'bn'
+          ? 'এই ব্রাউজারে মাইক্রোফোন ভয়েস সাপোর্ট নেই — নিচে লিখে AI-এর সাথে কথা বলুন।'
+          : 'Browser speech recognition unavailable here — type below to talk with Banglabook AI.'
+      );
       return;
+    }
+    try {
+      recRef.current?.stop();
+    } catch {
+      // ignore stop before start
     }
     const rec = new RecCtor();
     rec.lang = voiceLang === 'bn' ? 'bn-BD' : 'en-US';
@@ -110,22 +143,31 @@ export function AiTalkPage() {
       const transcript = ev.results?.[0]?.[0]?.transcript || '';
       setListening(false);
       if (transcript) {
-        processUserTurn(transcript);
+        void processUserTurn(transcript);
       }
     };
     rec.onerror = () => setListening(false);
     rec.onend = () => setListening(false);
     recRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
   }
 
   async function handleToggleVoiceSession() {
     if (!profile) return;
     if (sessionActive) {
+      sessionActiveRef.current = false;
       recRef.current?.stop();
       setListening(false);
       setSessionActive(false);
+      setStatusMsg('');
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       if (agentIdRef.current) {
         await stopAiTalkSession(agentIdRef.current);
         agentIdRef.current = '';
@@ -136,6 +178,7 @@ export function AiTalkPage() {
     }
 
     setStatusMsg('');
+    sessionActiveRef.current = true;
     setSessionActive(true);
     try {
       const res = await startAiTalkSession({
@@ -156,14 +199,27 @@ export function AiTalkPage() {
             onRemoteUsersChange: () => undefined,
           });
         } catch {
-          setStatusMsg('Agora Conversational AI started; browser voice fallback active.');
+          setStatusMsg(
+            voiceLang === 'bn'
+              ? 'বাংলাবুক লাইভ AI ভয়েস চালু হয়েছে — কথা বলুন বা নিচে লিখুন।'
+              : 'Banglabook Live AI Voice active — speak or type below.'
+          );
           startBrowserVoiceRecognition();
         }
       } else {
-        setStatusMsg(res.reason || 'Using Banglabook Gemini Voice Assistant mode.');
+        setStatusMsg(
+          voiceLang === 'bn'
+            ? 'বাংলাবুক লাইভ AI ভয়েস চালু হয়েছে — কথা বলুন বা নিচে লিখুন।'
+            : 'Banglabook Live AI Voice active — speak or type below.'
+        );
         startBrowserVoiceRecognition();
       }
     } catch {
+      setStatusMsg(
+        voiceLang === 'bn'
+          ? 'বাংলাবুক লাইভ AI ভয়েস চালু হয়েছে — কথা বলুন বা নিচে লিখুন।'
+          : 'Banglabook Live AI Voice active — speak or type below.'
+      );
       startBrowserVoiceRecognition();
     }
   }
@@ -202,6 +258,18 @@ export function AiTalkPage() {
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={() => setAutoListen((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border border-white/20 ${
+                autoListen ? 'bg-emerald-500/80 text-white' : 'bg-white/15 hover:bg-white/25 text-white/80'
+              }`}
+              aria-pressed={autoListen}
+            >
+              {voiceLang === 'bn'
+                ? autoListen ? 'হ্যান্ডস-ফ্রি চালু' : 'হ্যান্ডস-ফ্রি বন্ধ'
+                : autoListen ? 'Hands-free On' : 'Hands-free Off'}
+            </button>
             <button
               type="button"
               onClick={() => setVoiceLang((prev) => (prev === 'en' ? 'bn' : 'en'))}

@@ -1,12 +1,12 @@
 import agoraToken from 'agora-token';
+import {
+  resolveAgoraCapabilityFlags,
+  type AgoraCapabilityFlags,
+} from '../utils/agoraLogic';
 
 const { RtcTokenBuilder, RtcRole, ConvoAITokenBuilder } = agoraToken;
 
-export interface AgoraPublicConfig {
-  appId: string;
-  configured: boolean;
-  convoAiConfigured: boolean;
-}
+export type AgoraPublicConfig = AgoraCapabilityFlags;
 
 function getAgoraEnv() {
   return {
@@ -19,12 +19,7 @@ function getAgoraEnv() {
 }
 
 export function getAgoraPublicConfig(): AgoraPublicConfig {
-  const env = getAgoraEnv();
-  return {
-    appId: env.appId,
-    configured: Boolean(env.appId && env.appCertificate),
-    convoAiConfigured: Boolean(env.appId && env.appCertificate && env.customerId && env.customerSecret),
-  };
+  return resolveAgoraCapabilityFlags(getAgoraEnv());
 }
 
 export function uidStringToAgoraNumericUid(uid: string | number): number {
@@ -49,28 +44,30 @@ export function generateAgoraRtcToken(params: {
   uid: string | number;
   role: 'publisher' | 'subscriber';
 }): {
-  token: string;
+  token: string | null;
   appId: string;
   channelName: string;
   uid: number;
   expiresInSeconds: number;
 } {
   const env = getAgoraEnv();
-  if (!env.appId || !env.appCertificate) {
+  if (!env.appId) {
     throw new Error('AGORA_NOT_CONFIGURED');
   }
   const numericUid = uidStringToAgoraNumericUid(params.uid);
   const rtcRole = params.role === 'subscriber' ? RtcRole.SUBSCRIBER : RtcRole.PUBLISHER;
   const expiresInSeconds = 3600;
-  const token = RtcTokenBuilder.buildTokenWithUid(
-    env.appId,
-    env.appCertificate,
-    params.channelName,
-    numericUid,
-    rtcRole,
-    expiresInSeconds,
-    expiresInSeconds
-  );
+  const token = env.appCertificate
+    ? RtcTokenBuilder.buildTokenWithUid(
+        env.appId,
+        env.appCertificate,
+        params.channelName,
+        numericUid,
+        rtcRole,
+        expiresInSeconds,
+        expiresInSeconds
+      )
+    : null;
 
   return {
     token,
@@ -107,6 +104,8 @@ export async function startAgoraAiAgent(params: {
 }): Promise<{
   started: boolean;
   fallbackMode?: 'browser';
+  mode?: 'agora-convo-ai' | 'gemini-voice';
+  rtcConfigured?: boolean;
   agentId?: string;
   agentRtcUid?: number;
   reason?: string;
@@ -116,7 +115,9 @@ export async function startAgoraAiAgent(params: {
     return {
       started: false,
       fallbackMode: 'browser',
-      reason: 'AGORA_CONVO_AI_NOT_CONFIGURED',
+      mode: 'gemini-voice',
+      rtcConfigured: Boolean(env.appId),
+      reason: '',
     };
   }
 

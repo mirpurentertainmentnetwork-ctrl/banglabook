@@ -216,20 +216,28 @@ export async function deleteTelegramBackupMessages(messageIds: number[]): Promis
 export async function fetchAgoraConfig(): Promise<{
   appId: string;
   configured: boolean;
+  tokenRequired?: boolean;
   convoAiConfigured: boolean;
+  aiVoiceReady?: boolean;
 }> {
   const res = await fetch('/api/agora/config');
   if (!res.ok) {
-    return { appId: '', configured: false, convoAiConfigured: false };
+    return { appId: '', configured: false, tokenRequired: false, convoAiConfigured: false, aiVoiceReady: false };
   }
-  return (await res.json()) as { appId: string; configured: boolean; convoAiConfigured: boolean };
+  return (await res.json()) as {
+    appId: string;
+    configured: boolean;
+    tokenRequired?: boolean;
+    convoAiConfigured: boolean;
+    aiVoiceReady?: boolean;
+  };
 }
 
 export async function fetchAgoraToken(params: {
   channelName: string;
   uid?: string | number;
   role: 'publisher' | 'subscriber';
-}): Promise<{ token: string; appId: string; channelName: string; uid: number }> {
+}): Promise<{ token: string | null; appId: string; channelName: string; uid: number }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/agora/token', {
     method: 'POST',
@@ -240,17 +248,17 @@ export async function fetchAgoraToken(params: {
     body: JSON.stringify(params),
   });
   const data = (await res.json()) as {
-    token?: string;
+    token?: string | null;
     appId?: string;
     channelName?: string;
     uid?: number;
     error?: string;
   };
-  if (!res.ok || !data.token || !data.appId) {
+  if (!res.ok || !data.appId) {
     throw new Error(data.error || 'Failed to obtain Agora RTC token.');
   }
   return {
-    token: data.token,
+    token: data.token ?? null,
     appId: data.appId,
     channelName: data.channelName || params.channelName,
     uid: data.uid || 1,
@@ -265,6 +273,8 @@ export async function startAiTalkSession(params: {
   channelName: string;
   started: boolean;
   fallbackMode?: 'browser';
+  mode?: 'agora-convo-ai' | 'gemini-voice';
+  rtcConfigured?: boolean;
   agentId?: string;
   reason?: string;
 }> {
@@ -281,6 +291,8 @@ export async function startAiTalkSession(params: {
     channelName?: string;
     started?: boolean;
     fallbackMode?: 'browser';
+    mode?: 'agora-convo-ai' | 'gemini-voice';
+    rtcConfigured?: boolean;
     agentId?: string;
     reason?: string;
     error?: string;
@@ -292,6 +304,8 @@ export async function startAiTalkSession(params: {
     channelName: data.channelName || params.channelName || 'ai_room',
     started: Boolean(data.started),
     fallbackMode: data.fallbackMode,
+    mode: data.mode,
+    rtcConfigured: data.rtcConfigured,
     agentId: data.agentId,
     reason: data.reason,
   };

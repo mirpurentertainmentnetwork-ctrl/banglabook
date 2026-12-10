@@ -8,6 +8,7 @@ import {
   formatCallDuration,
   mapUidToAgoraNumber,
   pickLoudestSpeakerUid,
+  resolveAgoraCapabilityFlags,
 } from './agoraLogic';
 
 test('mapUidToAgoraNumber maps Firebase string UIDs deterministically to positive 32-bit integers', () => {
@@ -59,3 +60,25 @@ test('pickLoudestSpeakerUid, countCoHostRequests, and buildReplayTitle work accu
   assert.equal(buildReplayTitle('Dhaka Vlog', 'Arif'), 'Dhaka Vlog (Live Replay)');
   assert.equal(buildReplayTitle('', 'Arif'), 'Arif Live Replay');
 });
+
+test('resolveAgoraCapabilityFlags supports App ID + Certificate without Customer ID/Secret', () => {
+  const idAndCertOnly = resolveAgoraCapabilityFlags({
+    appId: 'app-123',
+    appCertificate: 'cert-456',
+    geminiKey: 'gem-789',
+  });
+  assert.equal(idAndCertOnly.configured, true);
+  assert.equal(idAndCertOnly.tokenRequired, true);
+  assert.equal(idAndCertOnly.convoAiConfigured, false);
+  assert.equal(idAndCertOnly.aiVoiceReady, true);
+
+  const idOnly = resolveAgoraCapabilityFlags({ appId: 'app-123' });
+  assert.equal(idOnly.configured, true);
+  assert.equal(idOnly.tokenRequired, false);
+  assert.equal(idOnly.convoAiConfigured, false);
+
+  const empty = resolveAgoraCapabilityFlags({});
+  assert.equal(empty.configured, false);
+  assert.equal(empty.tokenRequired, false);
+});
+

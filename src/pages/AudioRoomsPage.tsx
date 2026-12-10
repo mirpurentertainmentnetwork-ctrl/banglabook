@@ -107,7 +107,7 @@ export function AudioRoomsPage() {
           const msg = err instanceof Error ? err.message : '';
           setAgoraNotice(
             msg === 'AGORA_NOT_CONFIGURED'
-              ? 'Agora keys not configured in server environment. Room Stage & Raise Hand controls remain active.'
+              ? 'Agora App ID is not configured on the server. Room Stage & Raise Hand controls remain active.'
               : msg || 'Microphone permission or Agora error.'
           );
         }

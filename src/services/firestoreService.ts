@@ -2217,6 +2217,9 @@ export async function saveAiThreadMessage(
     await setDoc(ref, payload);
     return { ...(payload as unknown as AiMessage), createdAt: Date.now() };
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      return { ...(payload as unknown as AiMessage), createdAt: Date.now() };
+    }
     handleFirestoreError(err, OperationType.CREATE, `users/${uid}/ai_messages/${ref.id}`);
   }
 }
@@ -2226,6 +2229,9 @@ export async function clearAiThread(uid: string): Promise<void> {
     const snap = await getDocs(collection(db, 'users', uid, 'ai_messages'));
     await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      return;
+    }
     handleFirestoreError(err, OperationType.DELETE, `users/${uid}/ai_messages`);
   }
 }

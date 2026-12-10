@@ -76,7 +76,7 @@ export function GlobalCallOverlay() {
           const msg = err instanceof Error ? err.message : '';
           setAgoraError(
             msg === 'AGORA_NOT_CONFIGURED'
-              ? 'Agora App ID/Certificate not configured in server environment.'
+              ? 'Agora App ID is not configured on the server. Add AGORA_APP_ID (and AGORA_APP_CERTIFICATE if enabled) in environment variables.'
               : msg || 'Unable to connect Agora media.'
           );
         }

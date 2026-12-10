@@ -80,7 +80,7 @@ export async function joinAgoraChannel(options: AgoraJoinOptions): Promise<Agora
     });
   }
 
-  await client.join(tokenData.appId, tokenData.channelName, tokenData.token, tokenData.uid);
+  await client.join(tokenData.appId, tokenData.channelName, tokenData.token || null, tokenData.uid);
 
   let localAudioTrack: IMicrophoneAudioTrack | null = null;
   let localVideoTrack: ICameraVideoTrack | null = null;

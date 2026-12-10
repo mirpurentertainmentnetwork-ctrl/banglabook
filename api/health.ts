@@ -1,10 +1,18 @@
+import { resolveAgoraCapabilityFlags } from '../src/utils/agoraLogic';
+
 export const config = { runtime: 'edge' };
 
 export default async function handler() {
-  const botToken = process.env.TELEGRAM_BOT_TOKEN || '';
-  const channelId = process.env.TELEGRAM_CHANNEL_ID || '';
-  const geminiConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
-  const agoraConfigured = Boolean((process.env.AGORA_APP_ID || '').trim() && (process.env.AGORA_APP_CERTIFICATE || '').trim());
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const channelId = (process.env.TELEGRAM_CHANNEL_ID || '').trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const agora = resolveAgoraCapabilityFlags({
+    appId: process.env.AGORA_APP_ID,
+    appCertificate: process.env.AGORA_APP_CERTIFICATE,
+    customerId: process.env.AGORA_CUSTOMER_ID,
+    customerSecret: process.env.AGORA_CUSTOMER_SECRET,
+    geminiKey,
+  });
 
   let telegramConnected = false;
   let botUsername = null;
@@ -29,8 +37,9 @@ export default async function handler() {
     telegramConfigured: Boolean(botToken && channelId),
     telegramConnected,
     botUsername,
-    agoraConfigured,
-    convoAiConfigured: false,
-    geminiConfigured,
+    agoraConfigured: agora.configured,
+    agoraCertificateConfigured: agora.tokenRequired,
+    convoAiConfigured: agora.convoAiConfigured,
+    geminiConfigured: Boolean(geminiKey),
   });
 }

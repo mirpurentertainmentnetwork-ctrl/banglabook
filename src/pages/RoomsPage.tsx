@@ -142,7 +142,7 @@ export function RoomsPage() {
           const msg = err instanceof Error ? err.message : '';
           setAgoraNotice(
             msg === 'AGORA_NOT_CONFIGURED'
-              ? 'Agora App ID/Certificate is not set yet. Room signaling & chat work live; configure AGORA_APP_ID and AGORA_APP_CERTIFICATE for AV streams.'
+              ? 'Agora App ID is not set yet. Room signaling & chat work live; add AGORA_APP_ID (and AGORA_APP_CERTIFICATE if enabled) for AV streams.'
               : msg || 'Media device unavailable or permission denied.'
           );
         }

@@ -398,7 +398,8 @@ app.post('/api/agora/token', async (req, res) => {
     const message = err instanceof Error ? err.message : 'Token generation failed';
     if (message === 'AGORA_NOT_CONFIGURED') {
       res.status(503).json({
-        error: 'Agora RTC is not configured on the server. Add AGORA_APP_ID and AGORA_APP_CERTIFICATE in Secrets.',
+        error:
+          'Agora RTC is not configured on the server. Add AGORA_APP_ID (and AGORA_APP_CERTIFICATE if enabled) in environment variables.',
       });
       return;
     }
