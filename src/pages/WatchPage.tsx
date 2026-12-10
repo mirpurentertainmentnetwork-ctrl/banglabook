@@ -18,9 +18,10 @@ import {
   Tv,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import { Avatar } from '../components/Avatar';
 import { VideoUploadModal } from '../components/VideoUploadModal';
+import { getLocalVideos, mergeByIdSorted } from '../utils/localCache';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -93,8 +94,7 @@ function WatchVideoCard({
         const mine = snap.docs.find((d) => d.id === profile.uid);
         setMyReaction(mine ? (mine.data() as VideoReaction).type : null);
       },
-      (err) =>
-        handleFirestoreError(err, OperationType.LIST, `video_interactions/${video.id}/reactions`)
+      (err) => console.warn('Video reactions listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, video.id]);
@@ -106,8 +106,7 @@ function WatchVideoCard({
       (snap) => {
         setComments(snap.docs.map((d) => d.data() as VideoComment));
       },
-      (err) =>
-        handleFirestoreError(err, OperationType.LIST, `video_interactions/${video.id}/comments`)
+      (err) => console.warn('Video comments listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, video.id, showComments]);
@@ -489,7 +488,7 @@ export function WatchPage() {
   const { profile, authReady } = useAuth();
   const { language, acceptedFriendIds } = useApp();
 
-  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [videos, setVideos] = useState<VideoItem[]>(() => getLocalVideos());
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'discover' | 'watchlist' | 'saved'>('discover');
@@ -503,12 +502,13 @@ export function WatchPage() {
     const unsub = onSnapshot(
       query(collection(db, 'videos'), orderBy('createdAt', 'desc'), limit(50)),
       (snap) => {
-        setVideos(snap.docs.map((d) => d.data() as VideoItem));
+        setVideos(mergeByIdSorted(snap.docs.map((d) => d.data() as VideoItem), getLocalVideos()));
         setLoading(false);
       },
       (err) => {
+        console.warn('Watch videos listener offline, using local videos:', err);
+        setVideos(getLocalVideos());
         setLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'videos');
       }
     );
     return unsub;
@@ -525,8 +525,7 @@ export function WatchPage() {
       (snap) => {
         setSavedIds(new Set(snap.docs.map((d) => (d.data() as SavedVideo).videoId || d.id)));
       },
-      (err) =>
-        handleFirestoreError(err, OperationType.LIST, `users/${profile.uid}/saved_videos`)
+      (err) => console.warn('Saved videos listener offline:', err)
     );
     return unsub;
   }, [authReady, profile]);
@@ -770,6 +769,9 @@ export function WatchPage() {
         open={modalOpen}
         defaultKind={modalDefaultKind}
         onClose={() => setModalOpen(false)}
+        onCreated={(created) =>
+          setVideos((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
+        }
       />
     </div>
   );

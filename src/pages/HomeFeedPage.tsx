@@ -22,7 +22,7 @@ import {
   Video,
 } from 'lucide-react';
 import { collection, getDocs, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
 import { PostComposer } from '../components/PostComposer';
@@ -32,6 +32,7 @@ import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import type { LiveStreamItem, Post } from '../types/banglabook';
 import { canViewPost, isPostPublishedNow, timestampToMs } from '../utils/banglabookLogic';
+import { getLocalPosts, mergeByIdSorted } from '../utils/localCache';
 import { t } from '../utils/i18n';
 
 export function HomeFeedPage() {
@@ -39,8 +40,12 @@ export function HomeFeedPage() {
   const { language, allUsers, acceptedFriendIds, openChatWithUser } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [publicPosts, setPublicPosts] = useState<Post[]>([]);
-  const [extraPosts, setExtraPosts] = useState<Post[]>([]);
+  const [publicPosts, setPublicPosts] = useState<Post[]>(() =>
+    getLocalPosts().filter((p) => p.audience === 'Public')
+  );
+  const [extraPosts, setExtraPosts] = useState<Post[]>(() =>
+    getLocalPosts().filter((p) => p.audience !== 'Public')
+  );
   const [liveStreams, setLiveStreams] = useState<LiveStreamItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -50,12 +55,15 @@ export function HomeFeedPage() {
     const unsub = onSnapshot(
       query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(50)),
       (snap) => {
-        setPublicPosts(snap.docs.map((d) => d.data() as Post));
+        const remote = snap.docs.map((d) => d.data() as Post);
+        const localPub = getLocalPosts().filter((p) => p.audience === 'Public');
+        setPublicPosts(mergeByIdSorted(remote, localPub));
         setLoading(false);
       },
       (err) => {
+        console.warn('Public feed listener offline, displaying local posts:', err);
+        setPublicPosts(getLocalPosts().filter((p) => p.audience === 'Public'));
         setLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'posts');
       }
     );
     return unsub;
@@ -116,17 +124,12 @@ export function HomeFeedPage() {
   }, [authReady, profile, acceptedFriendIds]);
 
   const mergedFeed = useMemo(() => {
-    const byId = new Map<string, Post>();
-    for (const p of [...publicPosts, ...extraPosts]) {
-      if (
+    const localAll = getLocalPosts();
+    const combined = mergeByIdSorted([...publicPosts, ...extraPosts], localAll);
+    return combined.filter(
+      (p) =>
         canViewPost(p, profile?.uid, acceptedFriendIds) &&
         isPostPublishedNow(p, profile?.uid)
-      ) {
-        byId.set(p.id, p);
-      }
-    }
-    return Array.from(byId.values()).sort(
-      (a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt)
     );
   }, [publicPosts, extraPosts, profile?.uid, acceptedFriendIds]);
 
@@ -270,8 +273,10 @@ export function HomeFeedPage() {
         <StoriesBar />
         <PostComposer
           onPostCreated={(created) => {
-            if (created.audience !== 'Public') {
-              setExtraPosts((prev) => [created, ...prev]);
+            if (created.audience === 'Public') {
+              setPublicPosts((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+            } else {
+              setExtraPosts((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
             }
           }}
         />

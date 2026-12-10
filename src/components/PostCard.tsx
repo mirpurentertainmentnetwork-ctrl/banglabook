@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { uploadMediaFile } from '../services/api';
@@ -85,6 +85,10 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
     setLocalCounts(post.reactionCounts);
   }, [post.reactionCounts]);
 
+  useEffect(() => {
+    setFailedMedia({});
+  }, [post.media]);
+
   // Listen to reactions on this post
   useEffect(() => {
     if (!authReady || !profile) return;
@@ -94,7 +98,7 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
         const mine = snap.docs.find((d) => d.id === profile.uid);
         setMyReaction(mine ? (mine.data() as PostReaction).type : null);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `post_interactions/${post.id}/reactions`)
+      (err) => console.warn('Reactions listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, post.id]);
@@ -107,7 +111,7 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
       (snap) => {
         setComments(snap.docs.map((d) => d.data() as PostComment));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `post_interactions/${post.id}/comments`)
+      (err) => console.warn('Comments listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, post.id, showComments]);
@@ -428,12 +432,28 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
           {post.media.map((item) => {
             const url = getMediaUrl(item.fileId);
             if (item.type === 'video') {
-              return (
+              return failedMedia[item.fileId] ? (
+                <div
+                  key={item.fileId}
+                  className="h-56 flex flex-col items-center justify-center gap-2 bg-[#F0F2F5] dark:bg-[#3A3B3C] text-xs text-[#65676B] dark:text-[#B0B3B8] p-4"
+                >
+                  <span>Unable to load video stream</span>
+                  <button
+                    type="button"
+                    onClick={() => setFailedMedia((prev) => ({ ...prev, [item.fileId]: false }))}
+                    className="px-3 py-1 rounded-md bg-[#0866FF] text-white font-semibold"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : (
                 <video
                   key={item.fileId}
                   src={url}
                   controls
+                  playsInline
                   preload="metadata"
+                  onError={() => setFailedMedia((prev) => ({ ...prev, [item.fileId]: true }))}
                   className="w-full max-h-[500px] bg-black"
                 />
               );
@@ -448,9 +468,16 @@ export function PostCard({ post, onDeleted, onUpdated }: PostCardProps) {
             return failedMedia[item.fileId] ? (
               <div
                 key={item.fileId}
-                className="h-56 flex items-center justify-center bg-[#F0F2F5] dark:bg-[#3A3B3C] text-xs text-[#65676B] dark:text-[#B0B3B8]"
+                className="h-56 flex flex-col items-center justify-center gap-2 bg-[#F0F2F5] dark:bg-[#3A3B3C] text-xs text-[#65676B] dark:text-[#B0B3B8] p-4"
               >
-                Media stored in Telegram Channel
+                <span>Image failed to load</span>
+                <button
+                  type="button"
+                  onClick={() => setFailedMedia((prev) => ({ ...prev, [item.fileId]: false }))}
+                  className="px-3 py-1 rounded-md bg-[#0866FF] text-white font-semibold"
+                >
+                  Retry
+                </button>
               </div>
             ) : (
               <img

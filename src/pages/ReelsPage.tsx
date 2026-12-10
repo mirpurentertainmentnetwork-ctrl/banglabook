@@ -22,10 +22,11 @@ import {
   X,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import { Avatar } from '../components/Avatar';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { VideoUploadModal } from '../components/VideoUploadModal';
+import { getLocalVideos, mergeByIdSorted } from '../utils/localCache';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -102,8 +103,7 @@ function ReelFrame({
         const mine = snap.docs.find((d) => d.id === profile.uid);
         setMyReaction(mine ? (mine.data() as VideoReaction).type : null);
       },
-      (err) =>
-        handleFirestoreError(err, OperationType.LIST, `video_interactions/${reel.id}/reactions`)
+      (err) => console.warn('Reel reactions listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, reel.id]);
@@ -446,7 +446,7 @@ export function ReelsPage() {
   const { profile, authReady } = useAuth();
   const { language, usersById } = useApp();
 
-  const [allVideos, setAllVideos] = useState<VideoItem[]>([]);
+  const [allVideos, setAllVideos] = useState<VideoItem[]>(() => getLocalVideos());
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [muted, setMuted] = useState(true);
@@ -465,12 +465,13 @@ export function ReelsPage() {
     const unsub = onSnapshot(
       query(collection(db, 'videos'), orderBy('createdAt', 'desc'), limit(50)),
       (snap) => {
-        setAllVideos(snap.docs.map((d) => d.data() as VideoItem));
+        setAllVideos(mergeByIdSorted(snap.docs.map((d) => d.data() as VideoItem), getLocalVideos()));
         setLoading(false);
       },
       (err) => {
+        console.warn('Reels listener offline, using local reels:', err);
+        setAllVideos(getLocalVideos());
         setLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'videos');
       }
     );
     return unsub;
@@ -487,8 +488,7 @@ export function ReelsPage() {
       (snap) => {
         setSavedIds(new Set(snap.docs.map((d) => (d.data() as SavedVideo).videoId || d.id)));
       },
-      (err) =>
-        handleFirestoreError(err, OperationType.LIST, `users/${profile.uid}/saved_videos`)
+      (err) => console.warn('Saved reels listener offline:', err)
     );
     return unsub;
   }, [authReady, profile]);
@@ -517,12 +517,7 @@ export function ReelsPage() {
       (snap) => {
         setComments(snap.docs.map((d) => d.data() as VideoComment));
       },
-      (err) =>
-        handleFirestoreError(
-          err,
-          OperationType.LIST,
-          `video_interactions/${commentReel.id}/comments`
-        )
+      (err) => console.warn('Reel comments listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, commentReel]);
@@ -740,6 +735,9 @@ export function ReelsPage() {
         open={uploadOpen}
         defaultKind="reel"
         onClose={() => setUploadOpen(false)}
+        onCreated={(created) =>
+          setAllVideos((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
+        }
       />
     </div>
   );

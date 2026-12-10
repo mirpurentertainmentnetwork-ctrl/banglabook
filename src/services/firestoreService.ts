@@ -25,6 +25,7 @@ import type {
   CallStatus,
   CallType,
   GroupItem,
+  GroupPost,
   LanguageCode,
   LinkPreviewData,
   Listing,
@@ -71,6 +72,25 @@ import {
   mapUidToAgoraNumber,
 } from '../utils/agoraLogic';
 import { backupPostToTelegram, deleteTelegramBackupMessages } from './api';
+import {
+  getLocalPosts,
+  isFirestoreUnavailableError,
+  patchCachedUserProfile,
+  removeLocalGroupPost,
+  removeLocalListing,
+  removeLocalPost,
+  removeLocalVideo,
+  saveLocalGroup,
+  saveLocalGroupPost,
+  saveLocalListing,
+  saveLocalPage,
+  saveLocalPost,
+  saveLocalStory,
+  saveLocalVideo,
+  updateLocalListingStatus,
+  updateLocalPost,
+  upsertCachedUserProfile,
+} from '../utils/localCache';
 
 export function getPostCollectionPath(audience: AudienceType, authorId: string): string {
   if (audience === 'Friends') return `users/${authorId}/friends_posts`;
@@ -93,7 +113,7 @@ export async function ensureUserProfile(params: {
         lastActiveAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return snap.data() as UserProfile;
+      return upsertCachedUserProfile(snap.data() as UserProfile);
     }
 
     const cleanName = (params.name || params.email.split('@')[0] || 'Banglabook User').slice(0, 100);
@@ -131,7 +151,7 @@ export async function ensureUserProfile(params: {
       handleFirestoreError(privErr, OperationType.WRITE, privatePath);
     }
 
-    return profile;
+    return upsertCachedUserProfile(profile);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, userPath);
   }
@@ -154,6 +174,7 @@ export async function updateUserProfileFields(
   }>
 ): Promise<void> {
   const path = `users/${uid}`;
+  patchCachedUserProfile(uid, updates);
   try {
     const payload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
@@ -178,6 +199,10 @@ export async function updateUserProfileFields(
 
     await updateDoc(doc(db, 'users', uid), payload);
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during profile update; saved locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -282,6 +307,12 @@ export async function createPost(params: {
     }
   }
 
+  const createdPost: Post = {
+    ...(payload as unknown as Post),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
   try {
     await setDoc(postRef, payload);
 
@@ -304,12 +335,14 @@ export async function createPost(params: {
       });
     }
 
-    return {
-      ...(payload as unknown as Post),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
+    saveLocalPost(createdPost);
+    return createdPost;
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createPost; saved post locally:', err);
+      saveLocalPost(createdPost);
+      return createdPost;
+    }
     handleFirestoreError(err, OperationType.CREATE, `${colPath}/${postRef.id}`);
   }
 }
@@ -320,9 +353,14 @@ export async function editPostText(
   newFeeling?: string
 ): Promise<void> {
   const colPath = getPostCollectionPath(post.audience, post.authorId);
+  const cleanText = newText.trim().slice(0, 5000);
+  updateLocalPost(post.id, {
+    text: cleanText,
+    ...(typeof newFeeling === 'string' ? { feeling: newFeeling.slice(0, 80) } : {}),
+  });
   try {
     const updates: Record<string, unknown> = {
-      text: newText.trim().slice(0, 5000),
+      text: cleanText,
       updatedAt: serverTimestamp(),
     };
     if (typeof newFeeling === 'string') {
@@ -330,12 +368,17 @@ export async function editPostText(
     }
     await updateDoc(doc(db, colPath, post.id), updates);
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during editPostText; updated locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `${colPath}/${post.id}`);
   }
 }
 
 export async function deletePostAndMedia(post: Post): Promise<void> {
   const colPath = getPostCollectionPath(post.audience, post.authorId);
+  removeLocalPost(post.id);
   try {
     await deleteDoc(doc(db, colPath, post.id));
     const msgIds: number[] = [];
@@ -354,6 +397,10 @@ export async function deletePostAndMedia(post: Post): Promise<void> {
       await deleteTelegramBackupMessages(msgIds);
     }
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during deletePostAndMedia; removed locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.DELETE, `${colPath}/${post.id}`);
   }
 }
@@ -508,13 +555,21 @@ export async function createStory(params: {
     payload.telegramMessageId = params.telegramMessageId;
   }
 
+  const createdStory: Story = {
+    ...(payload as unknown as Story),
+    createdAt: Date.now(),
+  };
+
   try {
     await setDoc(storyRef, payload);
-    return {
-      ...(payload as unknown as Story),
-      createdAt: Date.now(),
-    };
+    saveLocalStory(createdStory);
+    return createdStory;
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createStory; saved locally:', err);
+      saveLocalStory(createdStory);
+      return createdStory;
+    }
     handleFirestoreError(err, OperationType.CREATE, `stories/${storyRef.id}`);
   }
 }
@@ -719,6 +774,13 @@ export async function fetchUserPostsForProfile(
   viewerUid: string,
   isFriend: boolean
 ): Promise<Post[]> {
+  const localMatches = getLocalPosts().filter(
+    (p) =>
+      p.authorId === targetUid &&
+      (p.audience === 'Public' ||
+        viewerUid === targetUid ||
+        (p.audience === 'Friends' && isFriend))
+  );
   try {
     const publicQ = query(
       collection(db, 'posts'),
@@ -737,14 +799,24 @@ export async function fetchUserPostsForProfile(
       );
     }
     const snaps = await Promise.all(promises);
-    const all: Post[] = [];
+    const byId = new Map<string, Post>();
     for (const s of snaps) {
       for (const d of s.docs) {
-        all.push(d.data() as Post);
+        const post = d.data() as Post;
+        byId.set(post.id, post);
       }
     }
-    return all;
+    for (const lp of localMatches) {
+      if (!byId.has(lp.id)) {
+        byId.set(lp.id, lp);
+      }
+    }
+    return Array.from(byId.values());
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during fetchUserPostsForProfile; returning local posts:', err);
+      return localMatches;
+    }
     handleFirestoreError(err, OperationType.LIST, `posts/${targetUid}`);
   }
 }
@@ -816,6 +888,12 @@ export async function createGroup(params: {
     payload.coverTelegramMessageId = params.coverMedia.telegramMessageId;
   }
 
+  const createdGroup: GroupItem = {
+    ...(payload as unknown as GroupItem),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
   try {
     await setDoc(ref, payload);
     const memberPayload: Record<string, unknown> = {
@@ -826,8 +904,14 @@ export async function createGroup(params: {
     };
     if (params.creator.avatarFileId) memberPayload.avatarFileId = params.creator.avatarFileId;
     await setDoc(doc(db, 'groups', ref.id, 'members', params.creator.uid), memberPayload);
-    return { ...(payload as unknown as GroupItem), createdAt: Date.now(), updatedAt: Date.now() };
+    saveLocalGroup(createdGroup);
+    return createdGroup;
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createGroup; saved locally:', err);
+      saveLocalGroup(createdGroup);
+      return createdGroup;
+    }
     handleFirestoreError(err, OperationType.CREATE, `groups/${ref.id}`);
   }
 }
@@ -909,9 +993,21 @@ export async function createGroupPost(params: {
   if (params.poll) payload.poll = params.poll;
   if (typeof telegramBackupMessageId === 'number') payload.telegramBackupMessageId = telegramBackupMessageId;
 
+  const localGroupPost: GroupPost = {
+    ...(payload as unknown as GroupPost),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
   try {
     await setDoc(ref, payload);
+    saveLocalGroupPost(localGroupPost);
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createGroupPost; saved locally:', err);
+      saveLocalGroupPost(localGroupPost);
+      return;
+    }
     handleFirestoreError(err, OperationType.CREATE, `groups/${params.groupId}/posts/${ref.id}`);
   }
 }
@@ -928,6 +1024,7 @@ export async function approveGroupPost(groupId: string, postId: string): Promise
 }
 
 export async function deleteGroupPost(groupId: string, post: { id: string; media?: MediaAttachment[]; telegramBackupMessageId?: number }): Promise<void> {
+  removeLocalGroupPost(post.id);
   try {
     await deleteDoc(doc(db, 'groups', groupId, 'posts', post.id));
     const msgIds: number[] = [];
@@ -940,6 +1037,10 @@ export async function deleteGroupPost(groupId: string, post: { id: string; media
     }
     if (msgIds.length > 0) await deleteTelegramBackupMessages(msgIds);
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during deleteGroupPost; removed locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.DELETE, `groups/${groupId}/posts/${post.id}`);
   }
 }
@@ -995,19 +1096,28 @@ export async function createVideoItem(params: {
     payload.thumbnailTelegramMessageId = params.thumbnailTelegramMessageId;
   }
 
+  const createdVideo: VideoItem = {
+    ...(payload as unknown as VideoItem),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
   try {
     await setDoc(ref, payload);
-    return {
-      ...(payload as unknown as VideoItem),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
+    saveLocalVideo(createdVideo);
+    return createdVideo;
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createVideoItem; saved locally:', err);
+      saveLocalVideo(createdVideo);
+      return createdVideo;
+    }
     handleFirestoreError(err, OperationType.CREATE, `videos/${ref.id}`);
   }
 }
 
 export async function deleteVideoAndMedia(video: VideoItem): Promise<void> {
+  removeLocalVideo(video.id);
   try {
     await deleteDoc(doc(db, 'videos', video.id));
     const msgIds: number[] = [];
@@ -1021,6 +1131,10 @@ export async function deleteVideoAndMedia(video: VideoItem): Promise<void> {
       await deleteTelegramBackupMessages(msgIds);
     }
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during deleteVideoAndMedia; removed locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.DELETE, `videos/${video.id}`);
   }
 }
@@ -1248,26 +1362,45 @@ export async function createListing(params: {
     payload.telegramMessageId = cleanPhotos[0].telegramMessageId;
   }
 
+  const createdListing: Listing = {
+    ...(payload as unknown as Listing),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
   try {
     await setDoc(ref, payload);
-    return { ...(payload as unknown as Listing), createdAt: Date.now(), updatedAt: Date.now() };
+    saveLocalListing(createdListing);
+    return createdListing;
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createListing; saved locally:', err);
+      saveLocalListing(createdListing);
+      return createdListing;
+    }
     handleFirestoreError(err, OperationType.CREATE, `listings/${ref.id}`);
   }
 }
 
 export async function toggleListingStatus(listing: Listing): Promise<void> {
+  const nextStatus = listing.status === 'available' ? 'sold' : 'available';
+  updateLocalListingStatus(listing.id, nextStatus);
   try {
     await updateDoc(doc(db, 'listings', listing.id), {
-      status: listing.status === 'available' ? 'sold' : 'available',
+      status: nextStatus,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during toggleListingStatus; updated locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `listings/${listing.id}`);
   }
 }
 
 export async function deleteListingAndMedia(listing: Listing): Promise<void> {
+  removeLocalListing(listing.id);
   try {
     await deleteDoc(doc(db, 'listings', listing.id));
     const msgIds: number[] = [];
@@ -1279,6 +1412,10 @@ export async function deleteListingAndMedia(listing: Listing): Promise<void> {
     }
     if (msgIds.length > 0) await deleteTelegramBackupMessages(msgIds);
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during deleteListingAndMedia; removed locally:', err);
+      return;
+    }
     handleFirestoreError(err, OperationType.DELETE, `listings/${listing.id}`);
   }
 }
@@ -1313,6 +1450,12 @@ export async function createBanglabookPage(params: {
     payload.coverTelegramMessageId = params.coverMedia.telegramMessageId;
   }
 
+  const createdPage: BanglabookPage = {
+    ...(payload as unknown as BanglabookPage),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
   try {
     await setDoc(ref, payload);
     await setDoc(doc(db, 'pages', ref.id, 'followers', params.owner.uid), {
@@ -1320,8 +1463,14 @@ export async function createBanglabookPage(params: {
       name: params.owner.name.slice(0, 100),
       followedAt: serverTimestamp(),
     });
-    return { ...(payload as unknown as BanglabookPage), createdAt: Date.now(), updatedAt: Date.now() };
+    saveLocalPage(createdPage);
+    return createdPage;
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore offline during createBanglabookPage; saved locally:', err);
+      saveLocalPage(createdPage);
+      return createdPage;
+    }
     handleFirestoreError(err, OperationType.CREATE, `pages/${ref.id}`);
   }
 }

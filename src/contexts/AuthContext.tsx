@@ -13,6 +13,7 @@ import { auth, db, googleProvider, handleFirestoreError, OperationType } from '.
 import { ensureUserProfile, upsertUserSession } from '../services/firestoreService';
 import type { RecentAccountRecord, UserProfile } from '../types/banglabook';
 import { upsertRecentAccount } from '../utils/banglabookLogic';
+import { PROFILE_UPDATED_EVENT, upsertCachedUserProfile } from '../utils/localCache';
 
 const RECENT_ACCOUNTS_KEY = 'bb_recent_accounts';
 const DEVICE_SESSION_KEY = 'bb_device_session_id';
@@ -104,11 +105,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         name: user.displayName || user.email?.split('@')[0] || 'Banglabook Member',
         email: user.email || '',
       });
-      setProfile(ensured);
-      persistRecentAccount(ensured, user.email || '');
-      try {
-        localStorage.setItem(`bb_profile_${user.uid}`, JSON.stringify(ensured));
-      } catch {}
+      const cached = upsertCachedUserProfile(ensured);
+      setProfile(cached);
+      persistRecentAccount(cached, user.email || '');
       const deviceInfo = detectBrowserLabel();
       await upsertUserSession(user.uid, {
         id: currentSessionId,
@@ -142,8 +141,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           visibility: 'public',
         };
       }
-      setProfile(fallback);
-      persistRecentAccount(fallback, user.email || '');
+      const savedFallback = upsertCachedUserProfile(fallback);
+      setProfile(savedFallback);
+      persistRecentAccount(savedFallback, user.email || '');
       setProfileError(
         err instanceof Error ? err.message : 'Cloud Firestore is unreachable. Running in local cached mode.'
       );
@@ -181,12 +181,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             (snap) => {
               if (snap.exists()) {
                 const p = snap.data() as UserProfile;
-                setProfile(p);
+                const saved = upsertCachedUserProfile(p);
+                setProfile(saved);
                 setProfileError(null);
-                persistRecentAccount(p, user.email || '');
-                try {
-                  localStorage.setItem(`bb_profile_${user.uid}`, JSON.stringify(p));
-                } catch {}
+                persistRecentAccount(saved, user.email || '');
               }
             },
             (err) => {
@@ -228,6 +226,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (unsubSession) unsubSession();
     };
   }, [currentSessionId]);
+
+  useEffect(() => {
+    const onProfileUpdated = (event: Event) => {
+      const updated = (event as CustomEvent<UserProfile>).detail;
+      if (!updated || !updated.uid) return;
+      setProfile((prev) => {
+        if (!prev || prev.uid !== updated.uid) return prev;
+        const merged = { ...prev, ...updated };
+        if (firebaseUser?.email) {
+          persistRecentAccount(merged, firebaseUser.email);
+        }
+        return merged;
+      });
+    };
+    window.addEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+    return () => window.removeEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+  }, [firebaseUser?.email]);
 
   async function signInWithEmail(email: string, password: string) {
     await signInWithEmailAndPassword(auth, email.trim(), password);

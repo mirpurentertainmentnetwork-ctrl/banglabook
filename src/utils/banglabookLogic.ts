@@ -226,6 +226,95 @@ export function getMediaUrl(fileId: string | undefined): string {
   return `/api/media/${encodeURIComponent(fileId)}`;
 }
 
+const MIME_BY_EXT: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.3gp': 'video/3gpp',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+};
+
+function getExtLower(filePath: string): string {
+  const clean = filePath.split('?')[0].split('#')[0];
+  const lastSlash = clean.lastIndexOf('/');
+  const base = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
+  const dotIdx = base.lastIndexOf('.');
+  return dotIdx >= 0 ? base.slice(dotIdx).toLowerCase() : '';
+}
+
+export function inferMediaMimeType(
+  filePath: string,
+  fallback = 'application/octet-stream'
+): string {
+  const ext = getExtLower(filePath);
+  if (ext && MIME_BY_EXT[ext]) return MIME_BY_EXT[ext];
+  return fallback && fallback !== 'application/octet-stream'
+    ? fallback
+    : 'application/octet-stream';
+}
+
+export function detectMediaKind(mimeType: string, originalName: string): 'image' | 'video' | 'audio' {
+  const lower = (mimeType || '').toLowerCase();
+  const ext = getExtLower(originalName);
+  if (lower.startsWith('video/') || ['.mp4', '.webm', '.mov', '.mkv', '.m4v', '.3gp'].includes(ext)) {
+    return 'video';
+  }
+  if (lower.startsWith('audio/') || ['.mp3', '.ogg', '.opus', '.wav', '.m4a', '.aac'].includes(ext)) {
+    return 'audio';
+  }
+  return 'image';
+}
+
+// Telegram strips custom middle extensions like `.bbmanifest` from `*.bbmanifest.json` -> `documents/file_12.json`.
+export function isPossibleManifestPath(filePath: string): boolean {
+  const lower = (filePath || '').toLowerCase();
+  return lower.endsWith('.bbmanifest.json') || lower.endsWith('.json');
+}
+
+export interface PlannedChunkSlice {
+  fileId: string;
+  localStart: number;
+  localEnd: number;
+}
+
+export function planChunkRanges(
+  chunks: Array<{ fileId: string; size: number }>,
+  rangeStart: number,
+  rangeEnd: number
+): PlannedChunkSlice[] {
+  const slices: PlannedChunkSlice[] = [];
+  let cursor = 0;
+  for (const chunk of chunks) {
+    const chunkStart = cursor;
+    const chunkEnd = cursor + chunk.size - 1;
+    cursor += chunk.size;
+    if (chunkEnd < rangeStart) continue;
+    if (chunkStart > rangeEnd) break;
+    slices.push({
+      fileId: chunk.fileId,
+      localStart: Math.max(0, rangeStart - chunkStart),
+      localEnd: Math.min(chunk.size - 1, rangeEnd - chunkStart),
+    });
+  }
+  return slices;
+}
+
 export function getInitials(name: string | undefined): string {
   if (!name) return 'B';
   const parts = name.trim().split(/\s+/).filter(Boolean);

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BarChart2,
@@ -62,9 +62,21 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
   const [scheduleInput, setScheduleInput] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [error, setError] = useState('');
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const urls = pendingFiles.map((file) => URL.createObjectURL(file));
+    setPreviewUrls(urls);
+    return () => {
+      for (const u of urls) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, [pendingFiles]);
 
   if (!profile) return null;
 
@@ -117,12 +129,17 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
     }
 
     setSubmitting(true);
+    setUploadProgress('');
     try {
       const uploadedMedia: MediaAttachment[] = [];
-      for (const f of pendingFiles) {
-        const res = await uploadMediaFile(f, 'post');
+      for (let i = 0; i < pendingFiles.length; i++) {
+        const f = pendingFiles[i];
+        const res = await uploadMediaFile(f, 'post', (pct) => {
+          setUploadProgress(`Uploading media ${i + 1}/${pendingFiles.length} (${pct}%)...`);
+        });
         uploadedMedia.push(res);
       }
+      setUploadProgress('Saving post...');
 
       let linkPreview: LinkPreviewData | undefined;
       const firstUrl = extractFirstHttpUrl(text);
@@ -157,6 +174,7 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
       setError(err instanceof Error ? err.message : 'Failed to publish post.');
     } finally {
       setSubmitting(false);
+      setUploadProgress('');
     }
   }
 
@@ -393,30 +411,63 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
 
           {pendingFiles.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {pendingFiles.map((file, idx) => (
-                <div
-                  key={`${file.name}-${idx}`}
-                  className="relative rounded-lg border border-black/10 dark:border-white/10 bg-[#F0F2F5] dark:bg-[#3A3B3C] p-2 flex items-center gap-2"
-                >
-                  {file.type.startsWith('video/') ? (
-                    <Video className="w-4 h-4 text-[#0866FF] shrink-0" />
-                  ) : (
-                    <ImagePlus className="w-4 h-4 text-[#45BD62] shrink-0" />
-                  )}
-                  <span className="text-xs text-[#050505] dark:text-[#E4E6EB] truncate flex-1">
-                    {file.name}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${file.name}`}
-                    onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-[#65676B] hover:text-[#E41E3F]"
+              {pendingFiles.map((file, idx) => {
+                const previewUrl = previewUrls[idx];
+                const isVideo =
+                  file.type.startsWith('video/') ||
+                  /\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name);
+                return (
+                  <div
+                    key={`${file.name}-${idx}`}
+                    className="relative rounded-lg overflow-hidden border border-black/10 dark:border-white/10 bg-[#F0F2F5] dark:bg-[#3A3B3C]"
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                    {previewUrl && isVideo ? (
+                      <video
+                        src={previewUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-28 object-cover bg-black"
+                      />
+                    ) : previewUrl ? (
+                      <img
+                        src={previewUrl}
+                        alt={file.name}
+                        className="w-full h-28 object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-28 flex items-center justify-center">
+                        <ImagePlus className="w-6 h-6 text-[#45BD62]" />
+                      </div>
+                    )}
+                    <div className="px-2 py-1 flex items-center gap-1.5 bg-white/90 dark:bg-[#242526]/90">
+                      {isVideo ? (
+                        <Video className="w-3.5 h-3.5 text-[#0866FF] shrink-0" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5 text-[#45BD62] shrink-0" />
+                      )}
+                      <span className="text-[11px] text-[#050505] dark:text-[#E4E6EB] truncate flex-1">
+                        {file.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
+          )}
+
+          {uploadProgress && (
+            <p className="text-xs font-semibold text-[#0866FF] bg-[#E7F3FF] dark:bg-[#0866FF]/15 px-3 py-2 rounded-lg">
+              {uploadProgress}
+            </p>
           )}
 
           {error && (
@@ -436,6 +487,7 @@ export function PostComposer({ onPostCreated }: PostComposerProps) {
                 onChange={(e) => {
                   const files = Array.from(e.target.files || []);
                   setPendingFiles((prev) => [...prev, ...files].slice(0, 10));
+                  e.target.value = '';
                 }}
               />
               <button

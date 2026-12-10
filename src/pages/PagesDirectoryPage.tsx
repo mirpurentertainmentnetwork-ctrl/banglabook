@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
+import { getLocalPages, mergeByIdSorted } from '../utils/localCache';
 import { Avatar } from '../components/Avatar';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useApp } from '../contexts/AppContext';
@@ -35,8 +36,10 @@ export function PagesDirectoryPage() {
   const { profile, authReady } = useAuth();
   const { language } = useApp();
 
-  const [pages, setPages] = useState<BanglabookPage[]>([]);
-  const [selectedPageId, setSelectedPageId] = useState<string>('');
+  const [pages, setPages] = useState<BanglabookPage[]>(() => getLocalPages());
+  const [selectedPageId, setSelectedPageId] = useState<string>(
+    routePageId || getLocalPages()[0]?.id || ''
+  );
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [search, setSearch] = useState('');
   const [isFollowing, setIsFollowing] = useState(false);
@@ -63,7 +66,10 @@ export function PagesDirectoryPage() {
     const unsub = onSnapshot(
       query(collection(db, 'pages'), orderBy('createdAt', 'desc'), limit(50)),
       (snap) => {
-        const list = snap.docs.map((d) => d.data() as BanglabookPage);
+        const list = mergeByIdSorted(
+          snap.docs.map((d) => d.data() as BanglabookPage),
+          getLocalPages()
+        );
         setPages(list);
         setSelectedPageId((prev) => {
           if (routePageId && list.some((p) => p.id === routePageId)) return routePageId;
@@ -71,7 +77,12 @@ export function PagesDirectoryPage() {
           return list[0]?.id || '';
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'pages')
+      (err) => {
+        console.warn('Pages listener offline, using local pages:', err);
+        const local = getLocalPages();
+        setPages(local);
+        setSelectedPageId((prev) => prev || local[0]?.id || '');
+      }
     );
     return unsub;
   }, [authReady, profile, routePageId]);
@@ -125,7 +136,7 @@ export function PagesDirectoryPage() {
     const unsub = onSnapshot(
       query(collection(db, 'pages', activePage.id, 'posts'), orderBy('createdAt', 'desc'), limit(40)),
       (snap) => setPagePosts(snap.docs.map((d) => d.data() as PagePost)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `pages/${activePage.id}/posts`)
+      (err) => console.warn('Page posts listener offline:', err)
     );
     return unsub;
   }, [authReady, profile, activePage]);
@@ -152,6 +163,7 @@ export function PagesDirectoryPage() {
         avatarMedia,
         coverMedia,
       });
+      setPages((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
       setCreateOpen(false);
       setPageName('');
       setPageBio('');
@@ -185,12 +197,13 @@ export function PagesDirectoryPage() {
         const res = await uploadMediaFile(f, 'page');
         uploaded.push(res);
       }
-      await createPagePost({
+      const createdPost = await createPagePost({
         page: activePage,
         authorId: profile.uid,
         text: postText,
         media: uploaded,
       });
+      setPagePosts((prev) => [createdPost, ...prev.filter((p) => p.id !== createdPost.id)]);
       setPostText('');
       setPostPhotos([]);
     } finally {

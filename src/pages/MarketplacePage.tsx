@@ -15,7 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
+import { getLocalListings, mergeByIdSorted } from '../utils/localCache';
 import { Avatar } from '../components/Avatar';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -72,7 +73,7 @@ export function MarketplacePage() {
   const { profile, authReady } = useAuth();
   const { language, usersById, savedItemIds, openChatWithUser } = useApp();
 
-  const [listings, setListings] = useState<Listing[]>([]);
+  const [listings, setListings] = useState<Listing[]>(() => getLocalListings());
   const [legacyListings, setLegacyListings] = useState<(Listing & { _legacy?: boolean })[]>([]);
   const [category, setCategory] = useState('All');
   const [search, setSearch] = useState('');
@@ -104,9 +105,12 @@ export function MarketplacePage() {
     const unsubMain = onSnapshot(
       query(collection(db, 'listings'), orderBy('createdAt', 'desc'), limit(60)),
       (snap) => {
-        setListings(snap.docs.map((d) => d.data() as Listing));
+        setListings(mergeByIdSorted(snap.docs.map((d) => d.data() as Listing), getLocalListings()));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'listings')
+      (err) => {
+        console.warn('Listings listener offline, using local listings:', err);
+        setListings(getLocalListings());
+      }
     );
 
     const unsubLegacy = onSnapshot(
@@ -179,7 +183,7 @@ export function MarketplacePage() {
         const uploaded = await uploadMediaFile(file, 'marketplace');
         uploadedPhotos.push(uploaded);
       }
-      await createListing({
+      const created = await createListing({
         seller: profile,
         title,
         price: Number(price) || 0,
@@ -190,6 +194,7 @@ export function MarketplacePage() {
         description,
         photos: uploadedPhotos,
       });
+      setListings((prev) => [created, ...prev.filter((l) => l.id !== created.id)]);
       setCreateOpen(false);
       setTitle('');
       setPrice('');
@@ -211,9 +216,13 @@ export function MarketplacePage() {
       });
       return;
     }
+    const nextStatus = item.status === 'available' ? 'sold' : 'available';
     await toggleListingStatus(item);
+    setListings((prev) =>
+      prev.map((l) => (l.id === item.id ? { ...l, status: nextStatus } : l))
+    );
     if (selectedListing?.id === item.id) {
-      setSelectedListing({ ...item, status: item.status === 'available' ? 'sold' : 'available' });
+      setSelectedListing({ ...item, status: nextStatus });
     }
   }
 
@@ -225,6 +234,7 @@ export function MarketplacePage() {
       }
     } else {
       await deleteListingAndMedia(item);
+      setListings((prev) => prev.filter((l) => l.id !== item.id));
     }
     if (selectedListing?.id === item.id) {
       setSelectedListing(null);

@@ -16,7 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
+import { getLocalGroupPosts, getLocalGroups, mergeByIdSorted } from '../utils/localCache';
 import { Avatar } from '../components/Avatar';
 import { PollCard } from '../components/PollCard';
 import { VerifiedBadge } from '../components/VerifiedBadge';
@@ -42,8 +43,10 @@ export function GroupsPage() {
   const { profile, authReady } = useAuth();
   const { language, usersById } = useApp();
 
-  const [groups, setGroups] = useState<GroupItem[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState<string>(routeGroupId || '');
+  const [groups, setGroups] = useState<GroupItem[]>(() => getLocalGroups());
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(
+    routeGroupId || getLocalGroups()[0]?.id || ''
+  );
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [groupPosts, setGroupPosts] = useState<GroupPost[]>([]);
   const [activeTab, setActiveTab] = useState<'feed' | 'members' | 'pending'>('feed');
@@ -77,7 +80,7 @@ export function GroupsPage() {
     const unsub = onSnapshot(
       query(collection(db, 'groups'), orderBy('createdAt', 'desc'), limit(40)),
       (snap) => {
-        const list = snap.docs.map((d) => d.data() as GroupItem);
+        const list = mergeByIdSorted(snap.docs.map((d) => d.data() as GroupItem), getLocalGroups());
         setGroups(list);
         setSelectedGroupId((prev) => {
           if (routeGroupId && list.some((g) => g.id === routeGroupId)) return routeGroupId;
@@ -85,7 +88,12 @@ export function GroupsPage() {
           return list[0]?.id || '';
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'groups')
+      (err) => {
+        console.warn('Groups listener offline, using local groups:', err);
+        const local = getLocalGroups();
+        setGroups(local);
+        setSelectedGroupId((prev) => prev || local[0]?.id || '');
+      }
     );
     return unsub;
   }, [authReady, profile, routeGroupId]);
@@ -132,13 +140,15 @@ export function GroupsPage() {
       setGroupPosts([]);
       return;
     }
-    if (selectedGroup.privacy === 'Public' || isMember) {
+    if (selectedGroup.privacy === 'Public' || isMember || selectedGroup.creatorId === profile.uid) {
+      const gid = selectedGroup.id;
+      setGroupPosts(getLocalGroupPosts(gid));
       const unsub = onSnapshot(
-        query(collection(db, 'groups', selectedGroup.id, 'posts'), orderBy('createdAt', 'desc'), limit(50)),
+        query(collection(db, 'groups', gid, 'posts'), orderBy('createdAt', 'desc'), limit(50)),
         (snap) => {
-          setGroupPosts(snap.docs.map((d) => d.data() as GroupPost));
+          setGroupPosts(mergeByIdSorted(snap.docs.map((d) => d.data() as GroupPost), getLocalGroupPosts(gid)));
         },
-        () => setGroupPosts([])
+        () => setGroupPosts(getLocalGroupPosts(gid))
       );
       return unsub;
     }
@@ -177,6 +187,7 @@ export function GroupsPage() {
         requiresPostApproval: requiresApproval,
         coverMedia,
       });
+      setGroups((prev) => [created, ...prev.filter((g) => g.id !== created.id)]);
       setCreateOpen(false);
       setGroupName('');
       setGroupDesc('');
@@ -230,6 +241,7 @@ export function GroupsPage() {
         poll,
         status: needsApproval ? 'pending' : 'approved',
       });
+      setGroupPosts((prev) => mergeByIdSorted(prev, getLocalGroupPosts(selectedGroup.id)));
       setPostText('');
       setPostPhotos([]);
       setPollOpen(false);

@@ -8,6 +8,7 @@ import {
   buildListingMessageDraft,
   canViewPost,
   classifyUserMemories,
+  detectMediaKind,
   extractFirstHttpUrl,
   filterAndSortListings,
   filterWatchVideos,
@@ -18,13 +19,16 @@ import {
   getConversationId,
   getInitials,
   getPairId,
+  inferMediaMimeType,
   isBanglabookAdminEmail,
   isMessageVanished,
+  isPossibleManifestPath,
   isPostPublishedNow,
   isStoryActive,
   isValidFirebaseId,
   MARKETPLACE_CATEGORIES,
   parseHttpRange,
+  planChunkRanges,
   sanitizeUsername,
   STORY_LIFETIME_MS,
   upsertRecentAccount,
@@ -266,4 +270,33 @@ test('vanish mode, scheduled posts, admin check, and account switcher behave cle
   assert.equal(accs.length, 1);
   assert.equal(accs[0].name, 'A Updated');
 });
+
+test('inferMediaMimeType, detectMediaKind, isPossibleManifestPath, and planChunkRanges handle chunked Telegram playback', () => {
+  assert.equal(inferMediaMimeType('photos/file_9.jpg'), 'image/jpeg');
+  assert.equal(inferMediaMimeType('videos/clip.MOV'), 'video/quicktime');
+  assert.equal(inferMediaMimeType('clip.bin', 'video/mp4'), 'video/mp4');
+  assert.equal(detectMediaKind('application/octet-stream', 'story.mp4'), 'video');
+  assert.equal(detectMediaKind('', 'voice.ogg'), 'audio');
+  assert.equal(detectMediaKind('', 'avatar.webp'), 'image');
+
+  assert.equal(isPossibleManifestPath('documents/video.bbmanifest.json'), true);
+  assert.equal(isPossibleManifestPath('documents/file_42.json'), true);
+  assert.equal(isPossibleManifestPath('videos/file_42.mp4'), false);
+
+  const slices = planChunkRanges(
+    [
+      { fileId: 'c0', size: 1000 },
+      { fileId: 'c1', size: 1000 },
+      { fileId: 'c2', size: 500 },
+    ],
+    800,
+    2199
+  );
+  assert.deepEqual(slices, [
+    { fileId: 'c0', localStart: 800, localEnd: 999 },
+    { fileId: 'c1', localStart: 0, localEnd: 999 },
+    { fileId: 'c2', localStart: 0, localEnd: 199 },
+  ]);
+});
+
 

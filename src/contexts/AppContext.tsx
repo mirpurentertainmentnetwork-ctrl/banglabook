@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import { updateUserProfileFields } from '../services/firestoreService';
 import type {
   Conversation,
@@ -12,6 +12,7 @@ import type {
   UserProfile,
 } from '../types/banglabook';
 import { timestampToMs } from '../utils/banglabookLogic';
+import { getCachedUsersList, PROFILE_UPDATED_EVENT } from '../utils/localCache';
 import { useAuth } from './AuthContext';
 
 export interface ChatDraft {
@@ -66,33 +67,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return saved === 'bn' ? 'bn' : 'en';
   });
 
-  const [allUsers, setAllUsers] = useState<UserProfile[]>(() => {
-    try {
-      const raw = localStorage.getItem('bb_cached_users');
-      const parsed = raw ? (JSON.parse(raw) as UserProfile[]) : [];
-      const recentRaw = localStorage.getItem('bb_recent_accounts');
-      const recent = recentRaw ? (JSON.parse(recentRaw) as Array<{ uid: string; name: string; avatarFileId?: string }>) : [];
-      const userMap = new Map<string, UserProfile>();
-      for (const u of parsed) {
-        if (u.uid) userMap.set(u.uid, u);
-      }
-      for (const r of recent) {
-        if (r.uid && !userMap.has(r.uid)) {
-          userMap.set(r.uid, {
-            uid: r.uid,
-            name: r.name,
-            nameLower: r.name.toLowerCase(),
-            username: r.name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 24),
-            avatarFileId: r.avatarFileId || '',
-            visibility: 'public',
-          });
-        }
-      }
-      return Array.from(userMap.values());
-    } catch {
-      return [];
-    }
-  });
+  const [allUsers, setAllUsers] = useState<UserProfile[]>(() => getCachedUsersList());
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -115,6 +90,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return [profile, ...prev];
     });
   }, [profile]);
+
+  // Listen for local profile updates (e.g. avatar/cover/bio changes in offline fallback mode)
+  useEffect(() => {
+    const onProfileUpdated = (event: Event) => {
+      const updated = (event as CustomEvent<UserProfile>).detail;
+      if (!updated || !updated.uid) return;
+      setAllUsers((prev) => {
+        const idx = prev.findIndex((u) => u.uid === updated.uid);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...updated };
+          return next;
+        }
+        return [updated, ...prev];
+      });
+    };
+    window.addEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+    return () => window.removeEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+  }, []);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -163,10 +157,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         (snap) => {
           const fetched = snap.docs.map((d) => d.data() as UserProfile);
           if (fetched.length > 0) {
-            setAllUsers(fetched);
-            try {
-              localStorage.setItem('bb_cached_users', JSON.stringify(fetched));
-            } catch {}
+            setAllUsers((prev) => {
+              const map = new Map<string, UserProfile>();
+              for (const u of getCachedUsersList()) {
+                if (u.uid) map.set(u.uid, u);
+              }
+              for (const u of prev) {
+                if (u.uid) map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
+              }
+              for (const u of fetched) {
+                if (u.uid) map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
+              }
+              const merged = Array.from(map.values());
+              try {
+                localStorage.setItem('bb_cached_users', JSON.stringify(merged.slice(0, 120)));
+              } catch {}
+              return merged;
+            });
           }
         },
         (err) => {

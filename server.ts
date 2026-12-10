@@ -19,16 +19,22 @@ import {
   checkTelegramBotHealth,
   deleteTelegramMessages,
   fetchTelegramChunkResponse,
+  finalizeManifestInTelegram,
   getChunkManifest,
   inferMimeType,
   invalidateTelegramFileCache,
   isChunkManifestPath,
   resolveTelegramFileUrl,
   sendPostBackupToTelegram,
+  uploadChunkFromFile,
   uploadMediaFromFile,
   verifyFirebaseIdToken,
 } from './src/server/telegram.ts';
-import { parseHttpRange } from './src/utils/banglabookLogic.ts';
+import {
+  inferMediaMimeType,
+  parseHttpRange,
+  planChunkRanges,
+} from './src/utils/banglabookLogic.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
@@ -70,14 +76,8 @@ function extractBearerToken(req: express.Request): string {
   return header.slice('Bearer '.length).trim();
 }
 
-function sendPlaceholderMediaOrError(req: express.Request, res: express.Response, status: number, message: string) {
-  const accept = (req.headers.accept || '').toLowerCase();
-  if (accept.includes('image/')) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300"><rect width="400" height="300" fill="#E4E6EB"/><text x="200" y="155" font-family="sans-serif" font-size="14" fill="#65676B" text-anchor="middle">Media unavailable</text></svg>`;
-    res.status(status).setHeader('Content-Type', 'image/svg+xml').setHeader('Cache-Control', 'no-store').send(svg);
-    return;
-  }
-  res.status(status).json({ error: message });
+function sendMediaErrorJson(res: express.Response, status: number, message: string) {
+  res.status(status).setHeader('Cache-Control', 'no-store').json({ error: message });
 }
 
 app.get('/api/health', async (_req, res) => {
@@ -104,18 +104,55 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       return;
     }
 
-    const file = req.file;
-    if (!file || !filePath) {
-      res.status(400).json({ error: 'No media file provided.' });
+    // Handle chunk manifest finalization (application/json)
+    if (req.is('application/json') && req.body?.mode === 'manifest') {
+      const rawChunks: unknown[] = Array.isArray(req.body.chunks) ? req.body.chunks : [];
+      const validChunks = rawChunks.filter(
+        (c: unknown): c is { fileId: string; messageId: number; size: number } =>
+          typeof c === 'object' &&
+          c !== null &&
+          typeof (c as { fileId?: unknown }).fileId === 'string' &&
+          typeof (c as { messageId?: unknown }).messageId === 'number' &&
+          typeof (c as { size?: unknown }).size === 'number' &&
+          (c as { size: number }).size > 0
+      );
+      if (validChunks.length === 0 || validChunks.length !== rawChunks.length) {
+        res.status(400).json({ error: 'Invalid chunk manifest payload.' });
+        return;
+      }
+
+      const originalName =
+        typeof req.body.originalName === 'string' ? req.body.originalName : 'upload.bin';
+      const uploadType =
+        typeof req.body.uploadType === 'string' && req.body.uploadType.length <= 40
+          ? req.body.uploadType
+          : 'post';
+      const totalSize = Number(req.body.totalSize) || 0;
+      const mimeType =
+        typeof req.body.mimeType === 'string'
+          ? req.body.mimeType
+          : inferMediaMimeType(originalName);
+
+      const result = await finalizeManifestInTelegram({
+        chunks: validChunks,
+        totalSize,
+        mimeType,
+        originalName,
+        uploaderUid: verifiedUser.uid,
+        uploadType,
+      });
+
+      res.status(200).json({
+        ok: true,
+        ...result,
+        size: totalSize || validChunks.reduce((s: number, c: { size: number }) => s + c.size, 0),
+      });
       return;
     }
 
-    const mimeType = file.mimetype || inferMimeType(file.originalname);
-    const isAllowed =
-      ALLOWED_MEDIA_PREFIXES.some((prefix) => mimeType.startsWith(prefix)) &&
-      mimeType !== 'image/svg+xml';
-    if (!isAllowed) {
-      res.status(400).json({ error: 'Only image, video, and audio files are supported.' });
+    const file = req.file;
+    if (!file || !filePath) {
+      res.status(400).json({ error: 'No media file provided.' });
       return;
     }
 
@@ -123,6 +160,35 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       typeof req.body?.type === 'string' && req.body.type.length <= 40
         ? req.body.type
         : 'post';
+
+    // Handle single chunk slice uploaded from browser
+    if (req.body?.mode === 'chunk') {
+      const partIndex = Number.parseInt(String(req.body.partIndex ?? '0'), 10) || 0;
+      const totalParts = Number.parseInt(String(req.body.totalParts ?? '1'), 10) || 1;
+      const originalName =
+        typeof req.body.originalName === 'string' && req.body.originalName
+          ? req.body.originalName
+          : file.originalname;
+      const partRes = await uploadChunkFromFile({
+        filePath,
+        originalName,
+        partIndex,
+        totalParts,
+        uploaderUid: verifiedUser.uid,
+        uploadType,
+      });
+      res.status(200).json({ ok: true, ...partRes });
+      return;
+    }
+
+    const mimeType = inferMediaMimeType(file.originalname, file.mimetype);
+    const isAllowed =
+      ALLOWED_MEDIA_PREFIXES.some((prefix) => mimeType.startsWith(prefix)) &&
+      mimeType !== 'image/svg+xml';
+    if (!isAllowed) {
+      res.status(400).json({ error: 'Only image, video, and audio files are supported.' });
+      return;
+    }
 
     const result = await uploadMediaFromFile({
       filePath,
@@ -165,75 +231,72 @@ app.get('/api/media/:fileId', async (req, res) => {
 
     let resolved = await resolveTelegramFileUrl(fileId);
 
-    // Check if this fileId points to a Banglabook multi-chunk manifest (.bbmanifest.json)
+    // Check if this fileId points to a Banglabook multi-chunk manifest (Telegram often renames *.bbmanifest.json -> *.json)
     if (isChunkManifestPath(resolved.filePath)) {
       const manifest = await getChunkManifest(fileId);
-      if (!manifest || manifest.totalSize <= 0 || manifest.chunks.length === 0) {
-        sendPlaceholderMediaOrError(req, res, 404, 'Chunked media manifest missing.');
-        return;
-      }
+      if (manifest && manifest.totalSize > 0 && manifest.chunks.length > 0) {
+        const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+        const parsedRange = parseHttpRange(rangeHeader, manifest.totalSize);
+        const start = parsedRange ? parsedRange.start : 0;
+        const end = parsedRange ? parsedRange.end : manifest.totalSize - 1;
+        const contentLength = end - start + 1;
 
-      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-      const parsedRange = parseHttpRange(rangeHeader, manifest.totalSize);
-      const start = parsedRange ? parsedRange.start : 0;
-      const end = parsedRange ? parsedRange.end : manifest.totalSize - 1;
-      const contentLength = end - start + 1;
+        res.setHeader('Content-Type', manifest.mimeType || inferMimeType(manifest.originalName));
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Content-Length', String(contentLength));
+        if (parsedRange) {
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${manifest.totalSize}`);
+          res.status(206);
+        } else {
+          res.status(200);
+        }
 
-      res.setHeader('Content-Type', manifest.mimeType || inferMimeType(manifest.originalName));
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Content-Length', String(contentLength));
-      if (parsedRange) {
-        res.setHeader('Content-Range', `bytes ${start}-${end}/${manifest.totalSize}`);
-        res.status(206);
-      } else {
-        res.status(200);
-      }
-
-      let cursor = 0;
-      for (const chunk of manifest.chunks) {
-        const chunkStart = cursor;
-        const chunkEnd = cursor + chunk.size - 1;
-        cursor += chunk.size;
-
-        if (chunkEnd < start) continue;
-        if (chunkStart > end) break;
-        if (res.destroyed || res.writableEnded) break;
-
-        const localStart = Math.max(0, start - chunkStart);
-        const localEnd = Math.min(chunk.size - 1, end - chunkStart);
-        const upstream = await fetchTelegramChunkResponse(chunk.fileId, localStart, localEnd);
-        if (!upstream.ok && upstream.status !== 206) {
-          if (!res.headersSent) {
-            res.status(502).end();
-          } else {
-            res.destroy();
-          }
+        if (req.method === 'HEAD') {
+          res.end();
           return;
         }
-        if (upstream.body) {
-          const reader = upstream.body.getReader();
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (res.destroyed) {
-              await reader.cancel().catch(() => undefined);
-              return;
+
+        const slices = planChunkRanges(manifest.chunks, start, end);
+        for (const slice of slices) {
+          if (res.destroyed || res.writableEnded) break;
+          const upstream = await fetchTelegramChunkResponse(
+            slice.fileId,
+            slice.localStart,
+            slice.localEnd
+          );
+          if (!upstream.ok && upstream.status !== 206) {
+            if (!res.headersSent) {
+              res.status(502).end();
+            } else {
+              res.destroy();
             }
-            if (value && value.byteLength > 0) {
-              const okToWrite = res.write(Buffer.from(value));
-              if (!okToWrite) {
-                await new Promise<void>((resolveDrain) => res.once('drain', resolveDrain));
+            return;
+          }
+          if (upstream.body) {
+            const reader = upstream.body.getReader();
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (res.destroyed) {
+                await reader.cancel().catch(() => undefined);
+                return;
+              }
+              if (value && value.byteLength > 0) {
+                const okToWrite = res.write(Buffer.from(value));
+                if (!okToWrite) {
+                  await new Promise<void>((resolveDrain) => res.once('drain', resolveDrain));
+                }
               }
             }
           }
         }
-      }
 
-      if (!res.writableEnded && !res.destroyed) {
-        res.end();
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+        return;
       }
-      return;
     }
 
     const upstreamHeaders: Record<string, string> = {};
@@ -248,7 +311,11 @@ app.get('/api/media/:fileId', async (req, res) => {
       upstream = await fetch(resolved.downloadUrl, { headers: upstreamHeaders });
     }
     if (!upstream.ok && upstream.status !== 206) {
-      sendPlaceholderMediaOrError(req, res, upstream.status === 404 ? 404 : 502, 'Failed to retrieve media from Telegram.');
+      sendMediaErrorJson(
+        res,
+        upstream.status === 404 ? 404 : 502,
+        'Failed to retrieve media from Telegram.'
+      );
       return;
     }
 
@@ -270,7 +337,7 @@ app.get('/api/media/:fileId', async (req, res) => {
     }
 
     res.status(upstream.status);
-    if (!upstream.body) {
+    if (req.method === 'HEAD' || !upstream.body) {
       res.end();
       return;
     }
@@ -287,10 +354,10 @@ app.get('/api/media/:fileId', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Media proxy error';
     if (message === 'TELEGRAM_NOT_CONFIGURED') {
-      sendPlaceholderMediaOrError(req, res, 503, 'Telegram media storage is not configured.');
+      sendMediaErrorJson(res, 503, 'Telegram media storage is not configured.');
       return;
     }
-    sendPlaceholderMediaOrError(req, res, 404, message);
+    sendMediaErrorJson(res, 404, message);
   }
 });
 

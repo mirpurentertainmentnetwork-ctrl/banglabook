@@ -130,10 +130,11 @@ export function VideoUploadModal({
     setError('');
 
     try {
-      setProgressStep('Uploading video to Telegram Channel...');
+      setProgressStep('Uploading video...');
       const uploadedVideo = await uploadMediaFile(
         videoFile,
-        kind === 'reel' ? 'reel' : 'video'
+        kind === 'reel' ? 'reel' : 'video',
+        (pct) => setProgressStep(`Uploading video... ${pct}%`)
       );
 
       let thumbnailFileId: string | undefined;

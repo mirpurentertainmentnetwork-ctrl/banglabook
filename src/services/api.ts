@@ -1,5 +1,20 @@
 import { auth } from '../firebase';
 import type { LinkPreviewData, MediaAttachment } from '../types/banglabook';
+import { detectMediaKind, inferMediaMimeType } from '../utils/banglabookLogic';
+
+const CLIENT_CHUNK_BYTES = 3 * 1024 * 1024; // 3 MB keeps multipart safely under Vercel 4.5 MB limit while supporting unlimited sizes
+
+async function parseJsonSafe<T>(res: Response, fallbackError: string): Promise<T> {
+  const raw = await res.text();
+  if (!raw) {
+    throw new Error(`${fallbackError} (HTTP ${res.status})`);
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(`${fallbackError} (HTTP ${res.status}): ${raw.slice(0, 140)}`);
+  }
+}
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
@@ -29,38 +44,128 @@ export type UploadMediaCategory =
 
 export async function uploadMediaFile(
   file: File,
-  type: UploadMediaCategory
+  type: UploadMediaCategory,
+  onProgress?: (pct: number) => void
 ): Promise<MediaAttachment> {
   const headers = await getAuthHeaders();
-  const formData = new FormData();
-  formData.append('type', type);
-  formData.append('file', file);
+  const resolvedMime = inferMediaMimeType(file.name, file.type);
 
-  const res = await fetch('/api/upload', {
+  // Small files <= 3 MB go in one direct request
+  if (file.size <= CLIENT_CHUNK_BYTES) {
+    onProgress?.(10);
+    const formData = new FormData();
+    formData.append('type', type);
+    formData.append('file', file, file.name || 'upload.bin');
+
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+
+    const data = await parseJsonSafe<{
+      fileId?: string;
+      messageId?: number;
+      chunkMessageIds?: number[];
+      mediaType?: 'image' | 'video' | 'audio';
+      mimeType?: string;
+      error?: string;
+    }>(res, 'Failed to upload media to Telegram Channel');
+
+    if (!res.ok || !data.fileId || !data.messageId) {
+      throw new Error(data.error || 'Failed to upload media to Telegram Channel.');
+    }
+
+    onProgress?.(100);
+    return {
+      fileId: data.fileId,
+      telegramMessageId: data.messageId,
+      chunkMessageIds: Array.isArray(data.chunkMessageIds) ? data.chunkMessageIds : undefined,
+      type: data.mediaType || detectMediaKind(resolvedMime, file.name),
+      mimeType: data.mimeType || resolvedMime,
+    };
+  }
+
+  // Large files > 3 MB automatically split into 3 MB chunks and combine via Telegram manifest
+  const totalParts = Math.ceil(file.size / CLIENT_CHUNK_BYTES);
+  const chunks: Array<{ fileId: string; messageId: number; size: number }> = [];
+
+  for (let i = 0; i < totalParts; i++) {
+    const start = i * CLIENT_CHUNK_BYTES;
+    const end = Math.min(file.size, start + CLIENT_CHUNK_BYTES);
+    const slice = file.slice(start, end, 'application/octet-stream');
+
+    const chunkForm = new FormData();
+    chunkForm.append('mode', 'chunk');
+    chunkForm.append('type', type);
+    chunkForm.append('partIndex', String(i));
+    chunkForm.append('totalParts', String(totalParts));
+    chunkForm.append('originalName', file.name || 'upload.bin');
+    chunkForm.append('file', slice, `${file.name || 'upload.bin'}.part${String(i).padStart(4, '0')}`);
+
+    const chunkRes = await fetch('/api/upload', {
+      method: 'POST',
+      headers,
+      body: chunkForm,
+    });
+
+    const chunkData = await parseJsonSafe<{
+      fileId?: string;
+      messageId?: number;
+      size?: number;
+      error?: string;
+    }>(chunkRes, `Failed uploading chunk ${i + 1}/${totalParts}`);
+
+    if (!chunkRes.ok || !chunkData.fileId || !chunkData.messageId) {
+      throw new Error(chunkData.error || `Failed uploading part ${i + 1} of ${totalParts}.`);
+    }
+
+    chunks.push({
+      fileId: chunkData.fileId,
+      messageId: chunkData.messageId,
+      size: chunkData.size || end - start,
+    });
+    onProgress?.(Math.min(92, Math.round(((i + 1) / totalParts) * 90)));
+  }
+
+  const manifestRes = await fetch('/api/upload', {
     method: 'POST',
-    headers,
-    body: formData,
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      mode: 'manifest',
+      chunks,
+      totalSize: file.size,
+      mimeType: resolvedMime,
+      originalName: file.name || 'upload.bin',
+      uploadType: type,
+    }),
   });
 
-  const data = (await res.json()) as {
+  const manifestData = await parseJsonSafe<{
     fileId?: string;
     messageId?: number;
     chunkMessageIds?: number[];
     mediaType?: 'image' | 'video' | 'audio';
     mimeType?: string;
     error?: string;
-  };
+  }>(manifestRes, 'Failed finalizing uploaded media manifest');
 
-  if (!res.ok || !data.fileId || !data.messageId || !data.mediaType) {
-    throw new Error(data.error || 'Failed to upload media to Telegram Channel.');
+  if (!manifestRes.ok || !manifestData.fileId || !manifestData.messageId) {
+    throw new Error(manifestData.error || 'Failed to finalize chunked media upload.');
   }
 
+  onProgress?.(100);
   return {
-    fileId: data.fileId,
-    telegramMessageId: data.messageId,
-    chunkMessageIds: Array.isArray(data.chunkMessageIds) ? data.chunkMessageIds : undefined,
-    type: data.mediaType,
-    mimeType: data.mimeType || file.type || 'application/octet-stream',
+    fileId: manifestData.fileId,
+    telegramMessageId: manifestData.messageId,
+    chunkMessageIds: Array.isArray(manifestData.chunkMessageIds)
+      ? manifestData.chunkMessageIds
+      : chunks.map((c) => c.messageId),
+    type: manifestData.mediaType || detectMediaKind(resolvedMime, file.name),
+    mimeType: manifestData.mimeType || resolvedMime,
   };
 }
 

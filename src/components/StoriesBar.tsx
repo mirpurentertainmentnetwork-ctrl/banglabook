@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, Film, ImagePlus, Plus, Trash2, Type, X } from 'lucide-react';
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { deleteTelegramBackupMessages, uploadMediaFile } from '../services/api';
 import { createStory, recordStoryView } from '../services/firestoreService';
 import type { Story } from '../types/banglabook';
 import { formatRelativeTime, getMediaUrl, isStoryActive, timestampToMs } from '../utils/banglabookLogic';
+import { getLocalStories, isFirestoreUnavailableError, mergeByIdSorted } from '../utils/localCache';
 import { t } from '../utils/i18n';
 import { Avatar } from './Avatar';
 
@@ -24,7 +25,9 @@ export function StoriesBar() {
   const { profile, authReady } = useAuth();
   const { language, usersById } = useApp();
 
-  const [stories, setStories] = useState<Story[]>([]);
+  const [stories, setStories] = useState<Story[]>(() =>
+    getLocalStories().filter((s) => isStoryActive(s))
+  );
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [progress, setProgress] = useState(0);
   const [showViewersDrawer, setShowViewersDrawer] = useState(false);
@@ -35,6 +38,7 @@ export function StoriesBar() {
   const [storyColor, setStoryColor] = useState(STORY_BG_COLORS[0]);
   const [storyFile, setStoryFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -45,9 +49,13 @@ export function StoriesBar() {
         const active = snap.docs
           .map((d) => d.data() as Story)
           .filter((s) => isStoryActive(s));
-        setStories(active);
+        const local = getLocalStories().filter((s) => isStoryActive(s));
+        setStories(mergeByIdSorted(active, local).filter((s) => isStoryActive(s)));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'stories')
+      (err) => {
+        console.warn('Stories listener offline, using local stories:', err);
+        setStories(getLocalStories().filter((s) => isStoryActive(s)));
+      }
     );
     return unsub;
   }, [authReady, profile]);
@@ -99,16 +107,19 @@ export function StoriesBar() {
     }
 
     setSubmitting(true);
+    setUploadProgress('');
     try {
       let mediaFileId: string | undefined;
       let telegramMessageId: number | undefined;
       if ((storyMode === 'image' || storyMode === 'video') && storyFile) {
-        const uploaded = await uploadMediaFile(storyFile, 'story');
+        const uploaded = await uploadMediaFile(storyFile, 'story', (pct) => {
+          setUploadProgress(`Uploading story... ${pct}%`);
+        });
         mediaFileId = uploaded.fileId;
         telegramMessageId = uploaded.telegramMessageId;
       }
 
-      await createStory({
+      const created = await createStory({
         author: profile,
         type: storyMode,
         text: storyText,
@@ -117,6 +128,7 @@ export function StoriesBar() {
         telegramMessageId,
       });
 
+      setStories((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
       setCreateOpen(false);
       setStoryText('');
       setStoryFile(null);
@@ -124,19 +136,23 @@ export function StoriesBar() {
       setError(err instanceof Error ? err.message : 'Failed to publish story.');
     } finally {
       setSubmitting(false);
+      setUploadProgress('');
     }
   }
 
   async function handleDeleteStory(story: Story) {
+    setStories((prev) => prev.filter((s) => s.id !== story.id));
+    setViewerIndex(null);
+    setShowViewersDrawer(false);
     try {
       await deleteDoc(doc(db, 'stories', story.id));
       if (story.telegramMessageId) {
         await deleteTelegramBackupMessages([story.telegramMessageId]);
       }
-      setViewerIndex(null);
-      setShowViewersDrawer(false);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `stories/${story.id}`);
+      if (!isFirestoreUnavailableError(err)) {
+        console.warn('Failed to delete story from Firestore:', err);
+      }
     }
   }
 
@@ -350,6 +366,12 @@ export function StoriesBar() {
                     className="w-full px-3 py-2 rounded-lg bg-[#F0F2F5] dark:bg-[#3A3B3C] text-sm text-[#050505] dark:text-[#E4E6EB]"
                   />
                 </div>
+              )}
+
+              {uploadProgress && (
+                <p className="text-xs font-semibold text-[#0866FF] bg-[#E7F3FF] dark:bg-[#0866FF]/15 px-3 py-2 rounded-lg">
+                  {uploadProgress}
+                </p>
               )}
 
               {error && (

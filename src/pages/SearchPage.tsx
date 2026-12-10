@@ -19,6 +19,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { sendFriendRequest } from '../services/firestoreService';
 import type { BanglabookPage, GroupItem, Listing, Post } from '../types/banglabook';
 import { formatListingPrice, getMediaUrl } from '../utils/banglabookLogic';
+import {
+  getLocalGroups,
+  getLocalListings,
+  getLocalPages,
+  getLocalPosts,
+  mergeByIdSorted,
+} from '../utils/localCache';
 import { t } from '../utils/i18n';
 
 type SearchTab = 'all' | 'people' | 'posts' | 'marketplace' | 'groups' | 'pages';
@@ -33,10 +40,10 @@ export function SearchPage() {
   const [activeTab, setActiveTab] = useState<SearchTab>('all');
   const [loading, setLoading] = useState(true);
 
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [listings, setListings] = useState<Listing[]>([]);
-  const [groups, setGroups] = useState<GroupItem[]>([]);
-  const [pages, setPages] = useState<BanglabookPage[]>([]);
+  const [posts, setPosts] = useState<Post[]>(() => getLocalPosts());
+  const [listings, setListings] = useState<Listing[]>(() => getLocalListings());
+  const [groups, setGroups] = useState<GroupItem[]>(() => getLocalGroups());
+  const [pages, setPages] = useState<BanglabookPage[]>(() => getLocalPages());
 
   useEffect(() => {
     setInputQ(searchParams.get('q') || '');
@@ -55,10 +62,30 @@ export function SearchPage() {
     ])
       .then(([postSnap, listingSnap, groupSnap, pageSnap]) => {
         if (cancelled) return;
-        if (postSnap) setPosts(postSnap.docs.map((d) => d.data() as Post));
-        if (listingSnap) setListings(listingSnap.docs.map((d) => d.data() as Listing));
-        if (groupSnap) setGroups(groupSnap.docs.map((d) => d.data() as GroupItem));
-        if (pageSnap) setPages(pageSnap.docs.map((d) => d.data() as BanglabookPage));
+        setPosts(
+          mergeByIdSorted(
+            postSnap ? postSnap.docs.map((d) => d.data() as Post) : [],
+            getLocalPosts()
+          )
+        );
+        setListings(
+          mergeByIdSorted(
+            listingSnap ? listingSnap.docs.map((d) => d.data() as Listing) : [],
+            getLocalListings()
+          )
+        );
+        setGroups(
+          mergeByIdSorted(
+            groupSnap ? groupSnap.docs.map((d) => d.data() as GroupItem) : [],
+            getLocalGroups()
+          )
+        );
+        setPages(
+          mergeByIdSorted(
+            pageSnap ? pageSnap.docs.map((d) => d.data() as BanglabookPage) : [],
+            getLocalPages()
+          )
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

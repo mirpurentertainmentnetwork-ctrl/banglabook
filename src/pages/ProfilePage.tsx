@@ -22,7 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
+import { getCachedUsersList, getLocalPosts, mergeByIdSorted } from '../utils/localCache';
 import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
 import { PostComposer } from '../components/PostComposer';
@@ -120,10 +121,20 @@ export function ProfilePage() {
     setLoading(true);
 
     async function load() {
+      const localPosts = getLocalPosts().filter(
+        (p) =>
+          p.authorId === targetUid &&
+          (p.audience === 'Public' ||
+            isOwnProfile ||
+            (p.audience === 'Friends' && isFriend))
+      );
       try {
         const cached = isOwnProfile
           ? myProfile
-          : usersById[targetUid] || (allUsers.find((u) => u.uid === targetUid) ?? null);
+          : usersById[targetUid] ||
+            allUsers.find((u) => u.uid === targetUid) ||
+            getCachedUsersList().find((u) => u.uid === targetUid) ||
+            null;
         if (cached) {
           if (!cancelled) setTargetUser(cached);
         } else {
@@ -133,34 +144,35 @@ export function ProfilePage() {
               setTargetUser(snap.exists() ? (snap.data() as UserProfile) : null);
             }
           } catch {
-            // Check localStorage cached profile
-            try {
-              const localCached = localStorage.getItem(`bb_profile_${targetUid}`);
-              if (localCached && !cancelled) {
-                setTargetUser(JSON.parse(localCached));
-              }
-            } catch {
-              // ignore
+            const fallbackUser =
+              getCachedUsersList().find((u) => u.uid === targetUid) || null;
+            if (!cancelled && fallbackUser) {
+              setTargetUser(fallbackUser);
             }
           }
+        }
+
+        if (!cancelled && localPosts.length > 0) {
+          setPosts(localPosts.filter((p) => isPostPublishedNow(p, myProfile?.uid)));
         }
 
         try {
           const userPosts = await fetchUserPostsForProfile(targetUid, myProfile!.uid, isFriend);
           if (!cancelled) {
             setPosts(
-              userPosts
-                .filter((p) => isPostPublishedNow(p, myProfile?.uid))
-                .sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt))
+              mergeByIdSorted(userPosts, localPosts).filter((p) =>
+                isPostPublishedNow(p, myProfile?.uid)
+              )
             );
           }
-        } catch {
-          // non-fatal if user posts cannot be fetched offline
+        } catch (postsErr) {
+          console.warn('Profile posts fetch offline, using local posts:', postsErr);
+          if (!cancelled) {
+            setPosts(localPosts.filter((p) => isPostPublishedNow(p, myProfile?.uid)));
+          }
         }
       } catch (err) {
-        if (!cancelled && !isOwnProfile) {
-          handleFirestoreError(err, OperationType.GET, `users/${targetUid}`);
-        }
+        console.warn('Profile load fallback activated:', err);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -170,7 +182,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [targetUid, myProfile, usersById, isFriend]);
+  }, [targetUid, myProfile, usersById, allUsers, isFriend, isOwnProfile]);
 
   useEffect(() => {
     if (!targetUid || !myProfile) return;
@@ -225,6 +237,7 @@ export function ProfilePage() {
     try {
       const uploaded = await uploadMediaFile(file, 'cover');
       await updateUserProfileFields(myProfile.uid, { coverFileId: uploaded.fileId });
+      setTargetUser((prev) => (prev ? { ...prev, coverFileId: uploaded.fileId } : prev));
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Cover upload failed.');
     } finally {
@@ -239,6 +252,7 @@ export function ProfilePage() {
     try {
       const uploaded = await uploadMediaFile(file, 'avatar');
       await updateUserProfileFields(myProfile.uid, { avatarFileId: uploaded.fileId });
+      setTargetUser((prev) => (prev ? { ...prev, avatarFileId: uploaded.fileId } : prev));
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Avatar upload failed.');
     } finally {
@@ -257,6 +271,7 @@ export function ProfilePage() {
     setSavingEdit(true);
     try {
       await updateUserProfileFields(myProfile.uid, editForm);
+      setTargetUser((prev) => (prev ? { ...prev, ...editForm } : prev));
       setEditModalOpen(false);
     } finally {
       setSavingEdit(false);
@@ -295,6 +310,11 @@ export function ProfilePage() {
               src={coverSrc}
               alt={`${targetUser.name} cover`}
               referrerPolicy="no-referrer"
+              onError={(e) => {
+                if (e.currentTarget.src !== window.location.origin + DEFAULT_COVER) {
+                  e.currentTarget.src = DEFAULT_COVER;
+                }
+              }}
               className="w-full h-full object-cover"
             />
             {isOwnProfile && (
@@ -308,6 +328,7 @@ export function ProfilePage() {
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) void handleCoverUpload(f);
+                    e.target.value = '';
                   }}
                 />
               </label>
@@ -335,6 +356,7 @@ export function ProfilePage() {
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) void handleAvatarUpload(f);
+                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -367,7 +389,9 @@ export function ProfilePage() {
                           if (!myProfile) return;
                           setSavingBio(true);
                           try {
-                            await updateUserProfileFields(myProfile.uid, { bio: bioDraft.trim() });
+                            const nextBio = bioDraft.trim();
+                            await updateUserProfileFields(myProfile.uid, { bio: nextBio });
+                            setTargetUser((prev) => (prev ? { ...prev, bio: nextBio } : prev));
                             setEditingBio(false);
                           } finally {
                             setSavingBio(false);
@@ -660,7 +684,11 @@ export function ProfilePage() {
             {/* Posts Feed */}
             <div className="lg:col-span-7">
               {isOwnProfile && (
-                <PostComposer onPostCreated={(p) => setPosts((prev) => [p, ...prev])} />
+                <PostComposer
+                  onPostCreated={(p) =>
+                    setPosts((prev) => [p, ...prev.filter((item) => item.id !== p.id)])
+                  }
+                />
               )}
               {posts.length === 0 ? (
                 <div className="bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 p-6 text-center text-sm text-[#65676B] dark:text-[#B0B3B8]">
@@ -716,6 +744,7 @@ export function ProfilePage() {
                   setSavingAbout(true);
                   try {
                     await updateUserProfileFields(myProfile.uid, aboutDraft);
+                    setTargetUser((prev) => (prev ? { ...prev, ...aboutDraft } : prev));
                     setEditingAbout(false);
                   } finally {
                     setSavingAbout(false);

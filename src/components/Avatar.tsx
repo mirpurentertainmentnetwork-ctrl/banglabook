@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getInitials, getMediaUrl } from '../utils/banglabookLogic';
 
 interface AvatarProps {
@@ -19,6 +19,11 @@ const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
 
 export function Avatar({ name, fileId, size = 'md', online, className = '' }: AvatarProps) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [fileId]);
+
   const src = fileId && !imgError ? getMediaUrl(fileId) : '';
   const sizeClass = SIZE_CLASSES[size];
 

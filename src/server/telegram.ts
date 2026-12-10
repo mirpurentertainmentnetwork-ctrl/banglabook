@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import {
+  detectMediaKind,
+  inferMediaMimeType,
+  isPossibleManifestPath,
+} from '../utils/banglabookLogic.ts';
 
 export interface TelegramUploadResult {
   fileId: string;
@@ -52,6 +57,7 @@ export function isTelegramConfigured(): boolean {
 const FILE_PATH_CACHE_TTL_MS = 30 * 60 * 1000;
 const filePathCache = new Map<string, { filePath: string; fileSize?: number; expiresAt: number }>();
 const manifestCache = new Map<string, { manifest: TelegramChunkManifest; cachedAt: number }>();
+const nonManifestIds = new Set<string>();
 
 let cachedBotHealth: { checkedAt: number; connected: boolean; username?: string } | null = null;
 
@@ -131,39 +137,11 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: str
 }
 
 export function inferMimeType(filePath: string, fallback = 'application/octet-stream'): string {
-  const ext = path.extname(filePath).toLowerCase();
-  const map: Record<string, string> = {
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.png': 'image/png',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.avif': 'image/avif',
-    '.mp4': 'video/mp4',
-    '.m4v': 'video/mp4',
-    '.webm': 'video/webm',
-    '.mov': 'video/quicktime',
-    '.mkv': 'video/x-matroska',
-    '.mp3': 'audio/mpeg',
-    '.ogg': 'audio/ogg',
-    '.opus': 'audio/ogg',
-    '.wav': 'audio/wav',
-    '.m4a': 'audio/mp4',
-    '.aac': 'audio/aac',
-  };
-  return map[ext] || fallback;
+  return inferMediaMimeType(filePath, fallback);
 }
 
 function detectMediaType(mimeType: string, originalName: string): 'image' | 'video' | 'audio' {
-  const lower = mimeType.toLowerCase();
-  const ext = path.extname(originalName).toLowerCase();
-  if (lower.startsWith('video/') || ['.mp4', '.webm', '.mov', '.mkv', '.m4v'].includes(ext)) {
-    return 'video';
-  }
-  if (lower.startsWith('audio/') || ['.mp3', '.ogg', '.opus', '.wav', '.m4a', '.aac'].includes(ext)) {
-    return 'audio';
-  }
-  return 'image';
+  return detectMediaKind(mimeType, originalName);
 }
 
 function extractFileIdFromTelegramResult(result: {
@@ -494,6 +472,103 @@ export async function uploadMediaFromFile(params: {
   };
 }
 
+export async function uploadChunkFromFile(params: {
+  filePath: string;
+  originalName: string;
+  partIndex: number;
+  totalParts: number;
+  uploaderUid: string;
+  uploadType: string;
+}): Promise<{ fileId: string; messageId: number; size: number }> {
+  const cfg = getTelegramConfig();
+  if (!cfg) {
+    throw new Error('TELEGRAM_NOT_CONFIGURED');
+  }
+  const buffer = await fsp.readFile(params.filePath);
+  const safeName = params.originalName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'upload.bin';
+  const partName = `${safeName}.part${String(params.partIndex).padStart(4, '0')}`;
+  const uploaded = await sendSingleChunkToTelegram({
+    cfg,
+    buffer,
+    filename: partName,
+    mimeType: 'application/octet-stream',
+    method: 'sendDocument',
+    fieldName: 'document',
+    caption: JSON.stringify({
+      app: 'Banglabook',
+      part: params.partIndex + 1,
+      totalParts: Math.max(1, params.totalParts),
+      uploaderUid: params.uploaderUid,
+      type: params.uploadType,
+    }),
+  });
+  return {
+    fileId: uploaded.fileId,
+    messageId: uploaded.messageId,
+    size: buffer.byteLength,
+  };
+}
+
+export async function finalizeManifestInTelegram(params: {
+  chunks: TelegramChunkEntry[];
+  totalSize: number;
+  mimeType: string;
+  originalName: string;
+  uploaderUid: string;
+  uploadType: string;
+}): Promise<TelegramUploadResult> {
+  const cfg = getTelegramConfig();
+  if (!cfg) {
+    throw new Error('TELEGRAM_NOT_CONFIGURED');
+  }
+
+  const safeName = params.originalName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'upload.bin';
+  const mimeType = inferMediaMimeType(safeName, params.mimeType);
+  const mediaType = detectMediaKind(mimeType, safeName);
+  const totalSize =
+    params.totalSize > 0
+      ? params.totalSize
+      : params.chunks.reduce((sum, c) => sum + c.size, 0);
+
+  const manifest: TelegramChunkManifest = {
+    banglabookManifest: 1,
+    totalSize,
+    mimeType,
+    originalName: safeName,
+    mediaType,
+    chunks: params.chunks,
+  };
+
+  const manifestBuffer = Buffer.from(JSON.stringify(manifest), 'utf8');
+  const manifestUpload = await sendSingleChunkToTelegram({
+    cfg,
+    buffer: manifestBuffer,
+    filename: `${safeName}${MANIFEST_SUFFIX}`,
+    mimeType: 'application/json',
+    method: 'sendDocument',
+    fieldName: 'document',
+    caption: JSON.stringify({
+      app: 'Banglabook',
+      manifest: true,
+      totalSize,
+      parts: params.chunks.length,
+      uploaderUid: params.uploaderUid,
+      type: params.uploadType,
+    }),
+  });
+
+  manifestCache.set(manifestUpload.fileId, { manifest, cachedAt: Date.now() });
+
+  return {
+    fileId: manifestUpload.fileId,
+    messageId: manifestUpload.messageId,
+    mediaType,
+    mimeType,
+    chunkMessageIds: params.chunks.map((c) => c.messageId),
+    chunked: true,
+  };
+}
+
 export async function resolveTelegramFileUrl(fileId: string): Promise<{
   downloadUrl: string;
   filePath: string;
@@ -546,10 +621,14 @@ export async function resolveTelegramFileUrl(fileId: string): Promise<{
 }
 
 export function isChunkManifestPath(filePath: string): boolean {
-  return filePath.toLowerCase().endsWith(MANIFEST_SUFFIX);
+  return isPossibleManifestPath(filePath);
 }
 
 export async function getChunkManifest(fileId: string): Promise<TelegramChunkManifest | null> {
+  if (nonManifestIds.has(fileId)) {
+    return null;
+  }
+
   const cached = manifestCache.get(fileId);
   if (cached && Date.now() - cached.cachedAt < FILE_PATH_CACHE_TTL_MS) {
     return cached.manifest;
@@ -557,6 +636,12 @@ export async function getChunkManifest(fileId: string): Promise<TelegramChunkMan
 
   const resolved = await resolveTelegramFileUrl(fileId);
   if (!isChunkManifestPath(resolved.filePath)) {
+    nonManifestIds.add(fileId);
+    return null;
+  }
+
+  if (resolved.fileSize && resolved.fileSize > 512 * 1024) {
+    nonManifestIds.add(fileId);
     return null;
   }
 
@@ -570,9 +655,17 @@ export async function getChunkManifest(fileId: string): Promise<TelegramChunkMan
     throw new Error('Failed to load chunk manifest from Telegram');
   }
 
-  const parsed = (await res.json()) as TelegramChunkManifest;
+  let parsed: TelegramChunkManifest | null = null;
+  try {
+    parsed = (await res.json()) as TelegramChunkManifest;
+  } catch {
+    nonManifestIds.add(fileId);
+    return null;
+  }
+
   if (!parsed || parsed.banglabookManifest !== 1 || !Array.isArray(parsed.chunks)) {
-    throw new Error('Invalid Banglabook media manifest');
+    nonManifestIds.add(fileId);
+    return null;
   }
 
   if (manifestCache.size > 200) {

@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/media/:fileId",
-      "destination": "/api/media/[fileId]"
+      "destination": "/api/media?fileId=:fileId"
     },
     {
       "source": "/((?!api/|.*\\..*).*)",
