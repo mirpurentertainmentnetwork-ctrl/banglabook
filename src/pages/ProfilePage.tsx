@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
-import { getCachedUsersList, getLocalPosts, mergeByIdSorted } from '../utils/localCache';
+import { getCachedUsersList, getLocalPosts, mergeByIdSorted, upsertCachedUserProfile } from '../utils/localCache';
 import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
 import { PostComposer } from '../components/PostComposer';
@@ -49,8 +49,9 @@ import {
   validateProfileUpdate,
 } from '../utils/banglabookLogic';
 import { t } from '../utils/i18n';
+import defaultCoverBanner from '../assets/images/default_cover_banner_1796558979164.jpg';
 
-const DEFAULT_COVER = '/src/assets/images/default_cover_banner_1796558979164.jpg';
+const DEFAULT_COVER = defaultCoverBanner;
 
 type ProfileTab = 'posts' | 'about' | 'friends' | 'photos' | 'videos';
 
@@ -141,7 +142,12 @@ export function ProfilePage() {
           try {
             const snap = await getDoc(doc(db, 'users', targetUid));
             if (!cancelled) {
-              setTargetUser(snap.exists() ? (snap.data() as UserProfile) : null);
+              if (snap.exists()) {
+                const fetched = upsertCachedUserProfile(snap.data() as UserProfile);
+                setTargetUser(fetched);
+              } else {
+                setTargetUser(null);
+              }
             }
           } catch {
             const fallbackUser =

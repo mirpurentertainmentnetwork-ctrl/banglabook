@@ -54,14 +54,26 @@ async function sendToTelegram(params: {
     body: tgForm,
   });
 
-  const payload = (await res.json()) as {
+  const rawText = await res.text();
+  let payload: {
     ok?: boolean;
     description?: string;
     result?: TelegramResultPayload;
-  };
+  } = {};
+  if (rawText) {
+    try {
+      payload = JSON.parse(rawText) as {
+        ok?: boolean;
+        description?: string;
+        result?: TelegramResultPayload;
+      };
+    } catch {
+      throw new Error(`Telegram upload returned invalid response (HTTP ${res.status}): ${rawText.slice(0, 120)}`);
+    }
+  }
 
   if (!res.ok || !payload.ok || !payload.result) {
-    throw new Error(payload.description || 'Failed to upload media to Telegram Channel');
+    throw new Error(payload.description || `Failed to upload media to Telegram Channel (HTTP ${res.status})`);
   }
 
   const fileId = extractFileId(payload.result);

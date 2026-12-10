@@ -2,7 +2,8 @@ import { auth } from '../firebase';
 import type { LinkPreviewData, MediaAttachment } from '../types/banglabook';
 import { detectMediaKind, inferMediaMimeType } from '../utils/banglabookLogic';
 
-const CLIENT_CHUNK_BYTES = 3 * 1024 * 1024; // 3 MB keeps multipart safely under Vercel 4.5 MB limit while supporting unlimited sizes
+const CLIENT_CHUNK_BYTES = 768 * 1024; // 768 KB keeps multipart well under Vercel proxy limits while supporting unlimited sizes
+const FALLBACK_CHUNK_BYTES = 256 * 1024; // 256 KB fallback if a proxy rejects larger payloads with HTTP 413
 
 async function parseJsonSafe<T>(res: Response, fallbackError: string): Promise<T> {
   const raw = await res.text();
@@ -12,6 +13,9 @@ async function parseJsonSafe<T>(res: Response, fallbackError: string): Promise<T
   try {
     return JSON.parse(raw) as T;
   } catch {
+    if (res.status === 413 || /request entity too large|payload too large/i.test(raw)) {
+      throw new Error('HTTP_413_TOO_LARGE');
+    }
     throw new Error(`${fallbackError} (HTTP ${res.status}): ${raw.slice(0, 140)}`);
   }
 }
@@ -42,57 +46,20 @@ export type UploadMediaCategory =
   | 'videonote'
   | 'live_replay';
 
-export async function uploadMediaFile(
+async function uploadFileInChunks(
   file: File,
   type: UploadMediaCategory,
+  resolvedMime: string,
+  headers: Record<string, string>,
+  chunkSize: number,
   onProgress?: (pct: number) => void
 ): Promise<MediaAttachment> {
-  const headers = await getAuthHeaders();
-  const resolvedMime = inferMediaMimeType(file.name, file.type);
-
-  // Small files <= 3 MB go in one direct request
-  if (file.size <= CLIENT_CHUNK_BYTES) {
-    onProgress?.(10);
-    const formData = new FormData();
-    formData.append('type', type);
-    formData.append('file', file, file.name || 'upload.bin');
-
-    const res = await fetch('/api/upload', {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-
-    const data = await parseJsonSafe<{
-      fileId?: string;
-      messageId?: number;
-      chunkMessageIds?: number[];
-      mediaType?: 'image' | 'video' | 'audio';
-      mimeType?: string;
-      error?: string;
-    }>(res, 'Failed to upload media to Telegram Channel');
-
-    if (!res.ok || !data.fileId || !data.messageId) {
-      throw new Error(data.error || 'Failed to upload media to Telegram Channel.');
-    }
-
-    onProgress?.(100);
-    return {
-      fileId: data.fileId,
-      telegramMessageId: data.messageId,
-      chunkMessageIds: Array.isArray(data.chunkMessageIds) ? data.chunkMessageIds : undefined,
-      type: data.mediaType || detectMediaKind(resolvedMime, file.name),
-      mimeType: data.mimeType || resolvedMime,
-    };
-  }
-
-  // Large files > 3 MB automatically split into 3 MB chunks and combine via Telegram manifest
-  const totalParts = Math.ceil(file.size / CLIENT_CHUNK_BYTES);
+  const totalParts = Math.ceil(file.size / chunkSize);
   const chunks: Array<{ fileId: string; messageId: number; size: number }> = [];
 
   for (let i = 0; i < totalParts; i++) {
-    const start = i * CLIENT_CHUNK_BYTES;
-    const end = Math.min(file.size, start + CLIENT_CHUNK_BYTES);
+    const start = i * chunkSize;
+    const end = Math.min(file.size, start + chunkSize);
     const slice = file.slice(start, end, 'application/octet-stream');
 
     const chunkForm = new FormData();
@@ -169,6 +136,79 @@ export async function uploadMediaFile(
   };
 }
 
+export async function uploadMediaFile(
+  file: File,
+  type: UploadMediaCategory,
+  onProgress?: (pct: number) => void
+): Promise<MediaAttachment> {
+  const headers = await getAuthHeaders();
+  const resolvedMime = inferMediaMimeType(file.name, file.type);
+
+  // Small files <= 768 KB go in one direct request, with automatic 256 KB chunked fallback on HTTP 413
+  if (file.size <= CLIENT_CHUNK_BYTES) {
+    onProgress?.(10);
+    const formData = new FormData();
+    formData.append('type', type);
+    formData.append('file', file, file.name || 'upload.bin');
+
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+
+    if (res.status === 413) {
+      return uploadFileInChunks(file, type, resolvedMime, headers, FALLBACK_CHUNK_BYTES, onProgress);
+    }
+
+    try {
+      const data = await parseJsonSafe<{
+        fileId?: string;
+        messageId?: number;
+        chunkMessageIds?: number[];
+        mediaType?: 'image' | 'video' | 'audio';
+        mimeType?: string;
+        error?: string;
+      }>(res, 'Failed to upload media to Telegram Channel');
+
+      if (!res.ok || !data.fileId || !data.messageId) {
+        throw new Error(data.error || 'Failed to upload media to Telegram Channel.');
+      }
+
+      onProgress?.(100);
+      return {
+        fileId: data.fileId,
+        telegramMessageId: data.messageId,
+        chunkMessageIds: Array.isArray(data.chunkMessageIds) ? data.chunkMessageIds : undefined,
+        type: data.mediaType || detectMediaKind(resolvedMime, file.name),
+        mimeType: data.mimeType || resolvedMime,
+      };
+    } catch (err) {
+      if (err instanceof Error && err.message === 'HTTP_413_TOO_LARGE') {
+        return uploadFileInChunks(file, type, resolvedMime, headers, FALLBACK_CHUNK_BYTES, onProgress);
+      }
+      throw err;
+    }
+  }
+
+  // Files > 768 KB automatically split into 768 KB chunks (with 256 KB retry on 413) and combine via Telegram manifest
+  try {
+    return await uploadFileInChunks(file, type, resolvedMime, headers, CLIENT_CHUNK_BYTES, onProgress);
+  } catch (err) {
+    if (err instanceof Error && err.message === 'HTTP_413_TOO_LARGE') {
+      try {
+        return await uploadFileInChunks(file, type, resolvedMime, headers, FALLBACK_CHUNK_BYTES, onProgress);
+      } catch (retryErr) {
+        if (retryErr instanceof Error && retryErr.message === 'HTTP_413_TOO_LARGE') {
+          throw new Error('Server proxy rejected chunk payload size (HTTP 413). Please try a smaller chunk or retry.');
+        }
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
+}
+
 export async function backupPostToTelegram(params: {
   postId: string;
   authorName: string;
@@ -187,7 +227,10 @@ export async function backupPostToTelegram(params: {
       body: JSON.stringify(params),
     });
     if (!res.ok) return undefined;
-    const data = (await res.json()) as { telegramMessageId?: number | null };
+    const data = await parseJsonSafe<{ telegramMessageId?: number | null }>(
+      res,
+      'Post backup response invalid'
+    );
     return typeof data.telegramMessageId === 'number' ? data.telegramMessageId : undefined;
   } catch {
     return undefined;
@@ -220,17 +263,21 @@ export async function fetchAgoraConfig(): Promise<{
   convoAiConfigured: boolean;
   aiVoiceReady?: boolean;
 }> {
-  const res = await fetch('/api/agora/config');
-  if (!res.ok) {
+  try {
+    const res = await fetch('/api/agora/config');
+    if (!res.ok) {
+      return { appId: '', configured: false, tokenRequired: false, convoAiConfigured: false, aiVoiceReady: false };
+    }
+    return await parseJsonSafe<{
+      appId: string;
+      configured: boolean;
+      tokenRequired?: boolean;
+      convoAiConfigured: boolean;
+      aiVoiceReady?: boolean;
+    }>(res, 'Failed to read Agora configuration');
+  } catch {
     return { appId: '', configured: false, tokenRequired: false, convoAiConfigured: false, aiVoiceReady: false };
   }
-  return (await res.json()) as {
-    appId: string;
-    configured: boolean;
-    tokenRequired?: boolean;
-    convoAiConfigured: boolean;
-    aiVoiceReady?: boolean;
-  };
 }
 
 export async function fetchAgoraToken(params: {
@@ -247,13 +294,13 @@ export async function fetchAgoraToken(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = (await res.json()) as {
+  const data = await parseJsonSafe<{
     token?: string | null;
     appId?: string;
     channelName?: string;
     uid?: number;
     error?: string;
-  };
+  }>(res, 'Failed to obtain Agora RTC token');
   if (!res.ok || !data.appId) {
     throw new Error(data.error || 'Failed to obtain Agora RTC token.');
   }
@@ -287,7 +334,7 @@ export async function startAiTalkSession(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = (await res.json()) as {
+  const data = await parseJsonSafe<{
     channelName?: string;
     started?: boolean;
     fallbackMode?: 'browser';
@@ -296,7 +343,7 @@ export async function startAiTalkSession(params: {
     agentId?: string;
     reason?: string;
     error?: string;
-  };
+  }>(res, 'Failed to start AI voice session');
   if (!res.ok) {
     throw new Error(data.error || 'Failed to start AI voice session.');
   }
@@ -347,7 +394,18 @@ export async function sendAiChatMessage(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = (await res.json()) as { reply?: string; model?: string; error?: string };
+  let data: { reply?: string; model?: string; error?: string };
+  try {
+    data = await parseJsonSafe<{ reply?: string; model?: string; error?: string }>(
+      res,
+      'Banglabook AI failed to respond'
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message === 'HTTP_413_TOO_LARGE') {
+      throw new Error('Attached image is too large for direct AI analysis. Try a smaller photo or send text only.');
+    }
+    throw err;
+  }
   if (!res.ok || !data.reply) {
     throw new Error(data.error || 'Banglabook AI failed to respond.');
   }
@@ -361,7 +419,7 @@ export async function fetchLinkPreview(url: string): Promise<LinkPreviewData | n
       headers,
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as LinkPreviewData;
+    const data = await parseJsonSafe<LinkPreviewData>(res, 'Link preview unavailable');
     if (!data?.url || !data?.title) return null;
     return data;
   } catch {

@@ -64,7 +64,11 @@ import {
   applyReactionDelta,
   getConversationId,
   getPairId,
+  isValidFirebaseId,
+  matchesUserSearch,
+  normalizeSearchQuery,
   sanitizeUsername,
+  timestampToMs,
 } from '../utils/banglabookLogic';
 import {
   buildCallChannelName,
@@ -73,6 +77,7 @@ import {
 } from '../utils/agoraLogic';
 import { backupPostToTelegram, deleteTelegramBackupMessages } from './api';
 import {
+  getCachedUsersList,
   getLocalPosts,
   isFirestoreUnavailableError,
   patchCachedUserProfile,
@@ -104,35 +109,61 @@ export async function ensureUserProfile(params: {
   email: string;
 }): Promise<UserProfile> {
   const userPath = `users/${params.uid}`;
-  const privatePath = `users_private/${params.uid}`;
+  const cleanName =
+    (params.name || params.email.split('@')[0] || 'Banglabook User').trim().slice(0, 100) ||
+    'Banglabook User';
+  const fallbackProfile: UserProfile = {
+    uid: params.uid,
+    name: cleanName,
+    nameLower: cleanName.toLowerCase(),
+    username: sanitizeUsername(cleanName, params.uid),
+    avatarFileId: '',
+    coverFileId: '',
+    bio: '',
+    work: '',
+    education: '',
+    hometown: '',
+    relationshipStatus: '',
+    defaultAudience: 'Public',
+    language: 'en',
+    theme: 'light',
+    visibility: 'public',
+  };
 
   try {
     const snap = await getDoc(doc(db, 'users', params.uid));
     if (snap.exists()) {
-      await updateDoc(doc(db, 'users', params.uid), {
+      const existing = snap.data() as UserProfile;
+      const resolvedName = (existing.name || cleanName).trim().slice(0, 100) || cleanName;
+      const resolvedLower = resolvedName.toLowerCase();
+      const resolvedUsername = existing.username || sanitizeUsername(resolvedName, params.uid);
+
+      const patchPayload: Record<string, unknown> = {
         lastActiveAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      };
+      if (!existing.name) patchPayload.name = resolvedName;
+      if (existing.nameLower !== resolvedLower) patchPayload.nameLower = resolvedLower;
+      if (!existing.username) patchPayload.username = resolvedUsername;
+
+      try {
+        await updateDoc(doc(db, 'users', params.uid), patchPayload);
+      } catch (updateErr) {
+        console.warn('Non-fatal user profile touch error:', updateErr);
+      }
+
+      return upsertCachedUserProfile({
+        ...existing,
+        uid: params.uid,
+        name: resolvedName,
+        nameLower: resolvedLower,
+        username: resolvedUsername,
+        visibility: existing.visibility || 'public',
       });
-      return upsertCachedUserProfile(snap.data() as UserProfile);
     }
 
-    const cleanName = (params.name || params.email.split('@')[0] || 'Banglabook User').slice(0, 100);
     const profile: UserProfile = {
-      uid: params.uid,
-      name: cleanName,
-      nameLower: cleanName.toLowerCase(),
-      username: sanitizeUsername(cleanName, params.uid),
-      avatarFileId: '',
-      coverFileId: '',
-      bio: '',
-      work: '',
-      education: '',
-      hometown: '',
-      relationshipStatus: '',
-      defaultAudience: 'Public',
-      language: 'en',
-      theme: 'light',
-      visibility: 'public',
+      ...fallbackProfile,
       lastActiveAt: serverTimestamp(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -148,11 +179,16 @@ export async function ensureUserProfile(params: {
         updatedAt: serverTimestamp(),
       });
     } catch (privErr) {
-      handleFirestoreError(privErr, OperationType.WRITE, privatePath);
+      console.warn('Non-fatal users_private write error:', privErr);
     }
 
     return upsertCachedUserProfile(profile);
   } catch (err) {
+    if (isFirestoreUnavailableError(err)) {
+      console.warn('Firestore unavailable during ensureUserProfile; using cached profile:', err);
+      const cached = getCachedUsersList().find((u) => u.uid === params.uid);
+      return upsertCachedUserProfile(cached ? { ...fallbackProfile, ...cached } : fallbackProfile);
+    }
     handleFirestoreError(err, OperationType.WRITE, userPath);
   }
 }
@@ -785,22 +821,23 @@ export async function fetchUserPostsForProfile(
     const publicQ = query(
       collection(db, 'posts'),
       where('authorId', '==', targetUid),
-      limit(50)
+      limit(100)
     );
-    const promises = [getDocs(publicQ)];
+    const queries = [getDocs(publicQ).catch(() => null)];
     if (viewerUid === targetUid || isFriend) {
-      promises.push(
-        getDocs(query(collection(db, 'users', targetUid, 'friends_posts'), orderBy('createdAt', 'desc'), limit(30)))
+      queries.push(
+        getDocs(query(collection(db, 'users', targetUid, 'friends_posts'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null)
       );
     }
     if (viewerUid === targetUid) {
-      promises.push(
-        getDocs(query(collection(db, 'users', targetUid, 'private_posts'), orderBy('createdAt', 'desc'), limit(30)))
+      queries.push(
+        getDocs(query(collection(db, 'users', targetUid, 'private_posts'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null)
       );
     }
-    const snaps = await Promise.all(promises);
+    const snaps = await Promise.all(queries);
     const byId = new Map<string, Post>();
     for (const s of snaps) {
+      if (!s) continue;
       for (const d of s.docs) {
         const post = d.data() as Post;
         byId.set(post.id, post);
@@ -811,7 +848,9 @@ export async function fetchUserPostsForProfile(
         byId.set(lp.id, lp);
       }
     }
-    return Array.from(byId.values());
+    return Array.from(byId.values()).sort(
+      (a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt)
+    );
   } catch (err) {
     if (isFirestoreUnavailableError(err)) {
       console.warn('Firestore offline during fetchUserPostsForProfile; returning local posts:', err);
@@ -819,6 +858,107 @@ export async function fetchUserPostsForProfile(
     }
     handleFirestoreError(err, OperationType.LIST, `posts/${targetUid}`);
   }
+}
+
+export async function searchPublicUsers(rawQuery: string): Promise<UserProfile[]> {
+  const trimmed = (rawQuery || '').trim();
+  const noAt = normalizeSearchQuery(trimmed);
+
+  const byUid = new Map<string, UserProfile>();
+  for (const cached of getCachedUsersList()) {
+    if (cached?.uid) byUid.set(cached.uid, cached);
+  }
+
+  const queryPromises: Promise<unknown>[] = [
+    getDocs(query(collection(db, 'users'), where('visibility', '==', 'public'), limit(300))).catch(() => null),
+    getDocs(
+      query(
+        collection(db, 'users'),
+        where('visibility', '==', 'public'),
+        orderBy('createdAt', 'desc'),
+        limit(120)
+      )
+    ).catch(() => null),
+  ];
+
+  if (noAt) {
+    queryPromises.push(
+      getDocs(
+        query(
+          collection(db, 'users'),
+          where('visibility', '==', 'public'),
+          where('nameLower', '>=', noAt),
+          where('nameLower', '<=', `${noAt}\uf8ff`),
+          limit(40)
+        )
+      ).catch(() => null),
+      getDocs(
+        query(
+          collection(db, 'users'),
+          where('visibility', '==', 'public'),
+          where('username', '>=', noAt),
+          where('username', '<=', `${noAt}\uf8ff`),
+          limit(30)
+        )
+      ).catch(() => null)
+    );
+  }
+
+  let directUserSnap: Awaited<ReturnType<typeof getDoc>> | null = null;
+  if (trimmed && isValidFirebaseId(trimmed) && trimmed.length >= 16) {
+    directUserSnap = await getDoc(doc(db, 'users', trimmed)).catch(() => null);
+  }
+
+  const snaps = await Promise.all(queryPromises);
+  for (const snap of snaps) {
+    if (!snap || typeof snap !== 'object' || !('docs' in snap)) continue;
+    const docs = (snap as { docs: Array<{ data: () => unknown }> }).docs;
+    for (const d of docs) {
+      const user = d.data() as UserProfile;
+      if (!user?.uid) continue;
+      const saved = upsertCachedUserProfile(user);
+      byUid.set(saved.uid, { ...(byUid.get(saved.uid) || {}), ...saved });
+    }
+  }
+
+  if (directUserSnap && directUserSnap.exists()) {
+    const user = directUserSnap.data() as UserProfile;
+    if (user?.uid) {
+      const saved = upsertCachedUserProfile(user);
+      byUid.set(saved.uid, { ...(byUid.get(saved.uid) || {}), ...saved });
+    }
+  }
+
+  const all = Array.from(byUid.values());
+  if (!noAt) {
+    return all.sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt)).slice(0, 100);
+  }
+  return all.filter((u) => matchesUserSearch(u, trimmed));
+}
+
+export async function fetchPublicPostsForSearch(maxCount = 80): Promise<Post[]> {
+  const [orderedSnap, unorderedSnap] = await Promise.all([
+    getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(maxCount))).catch(() => null),
+    getDocs(query(collection(db, 'posts'), limit(maxCount))).catch(() => null),
+  ]);
+
+  const byId = new Map<string, Post>();
+  for (const snap of [orderedSnap, unorderedSnap]) {
+    if (!snap) continue;
+    for (const d of snap.docs) {
+      const p = d.data() as Post;
+      if (p?.id) byId.set(p.id, p);
+    }
+  }
+  for (const lp of getLocalPosts()) {
+    if (lp?.id && !byId.has(lp.id)) {
+      byId.set(lp.id, lp);
+    }
+  }
+
+  return Array.from(byId.values()).sort(
+    (a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt)
+  );
 }
 
 export async function createMarketplaceListing(params: {

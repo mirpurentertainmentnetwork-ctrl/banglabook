@@ -680,4 +680,70 @@ export function upsertRecentAccount(
   return [safeNext, ...filtered].slice(0, 5);
 }
 
+export function normalizeSearchQuery(rawQuery: string): string {
+  return (rawQuery || '').trim().replace(/^@+/, '').toLowerCase();
+}
 
+export function matchesUserSearch(
+  user: {
+    uid?: string;
+    name?: string;
+    nameLower?: string;
+    username?: string;
+    hometown?: string;
+    work?: string;
+    education?: string;
+  },
+  rawQuery: string
+): boolean {
+  const rawLower = (rawQuery || '').trim().toLowerCase();
+  if (!rawLower) return true;
+  const noAt = normalizeSearchQuery(rawQuery);
+  if (!noAt) return true;
+
+  const haystack = [
+    user.name || '',
+    user.nameLower || '',
+    user.username || '',
+    user.username ? `@${user.username}` : '',
+    user.hometown || '',
+    user.work || '',
+    user.education || '',
+    user.uid || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (haystack.includes(rawLower) || haystack.includes(noAt)) {
+    return true;
+  }
+
+  const tokens = noAt.split(/\s+/).filter(Boolean);
+  return tokens.length > 1 && tokens.every((tok) => haystack.includes(tok));
+}
+
+export function matchesPostSearch(
+  post: {
+    text?: string;
+    authorName?: string;
+    feeling?: string;
+    linkPreview?: { title?: string; description?: string; siteName?: string };
+  },
+  rawQuery: string
+): boolean {
+  const noAt = normalizeSearchQuery(rawQuery);
+  if (!noAt) return true;
+
+  const haystack = [
+    post.text || '',
+    post.authorName || '',
+    post.feeling || '',
+    post.linkPreview?.title || '',
+    post.linkPreview?.description || '',
+    post.linkPreview?.siteName || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  return haystack.includes(noAt);
+}

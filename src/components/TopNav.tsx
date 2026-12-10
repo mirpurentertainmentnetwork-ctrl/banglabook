@@ -28,13 +28,21 @@ import {
   UsersRound,
   Video,
 } from 'lucide-react';
-import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
-import { db } from '../firebase';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
-import { markNotificationRead } from '../services/firestoreService';
-import type { Post } from '../types/banglabook';
-import { formatRelativeTime, isBanglabookAdminEmail } from '../utils/banglabookLogic';
+import {
+  fetchPublicPostsForSearch,
+  markNotificationRead,
+  searchPublicUsers,
+} from '../services/firestoreService';
+import type { Post, UserProfile } from '../types/banglabook';
+import {
+  formatRelativeTime,
+  isBanglabookAdminEmail,
+  matchesPostSearch,
+  matchesUserSearch,
+} from '../utils/banglabookLogic';
+import { getLocalPosts } from '../utils/localCache';
 import { t } from '../utils/i18n';
 import { Avatar } from './Avatar';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -61,7 +69,8 @@ export function TopNav() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [searchablePosts, setSearchablePosts] = useState<Post[]>([]);
+  const [searchablePosts, setSearchablePosts] = useState<Post[]>(() => getLocalPosts());
+  const [liveUserMatches, setLiveUserMatches] = useState<UserProfile[]>([]);
   const [openMenu, setOpenMenu] = useState<'grid' | 'messenger' | 'notifications' | 'account' | null>(null);
 
   const navRef = useRef<HTMLDivElement>(null);
@@ -78,36 +87,69 @@ export function TopNav() {
   }, []);
 
   useEffect(() => {
-    if (!searchFocused || searchablePosts.length > 0) return;
-    getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(40)))
-      .then((snap) => {
-        setSearchablePosts(snap.docs.map((d) => d.data() as Post));
+    if (!searchFocused) return;
+    let cancelled = false;
+    fetchPublicPostsForSearch(60)
+      .then((list) => {
+        if (!cancelled) setSearchablePosts(list);
       })
       .catch(() => {
         // Ignore silent prefetch errors
       });
-  }, [searchFocused, searchablePosts.length]);
+    return () => {
+      cancelled = true;
+    };
+  }, [searchFocused]);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!searchFocused || trimmed.length === 0) {
+      setLiveUserMatches([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      searchPublicUsers(trimmed)
+        .then((list) => {
+          if (!cancelled) setLiveUserMatches(list);
+        })
+        .catch(() => undefined);
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, searchFocused]);
 
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return { users: [], posts: [] };
-    const matchedUsers = allUsers
-      .filter(
-        (u) =>
-          u.name.toLowerCase().includes(q) ||
-          u.username.toLowerCase().includes(q) ||
-          (u.hometown || '').toLowerCase().includes(q)
-      )
-      .slice(0, 5);
-    const matchedPosts = searchablePosts
-      .filter(
-        (p) =>
-          p.text.toLowerCase().includes(q) ||
-          p.authorName.toLowerCase().includes(q)
-      )
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return { users: [], posts: [] };
+
+    const userMap = new Map<string, UserProfile>();
+    for (const u of allUsers) {
+      if (u?.uid) userMap.set(u.uid, u);
+    }
+    for (const u of liveUserMatches) {
+      if (u?.uid) userMap.set(u.uid, { ...(userMap.get(u.uid) || {}), ...u });
+    }
+
+    const matchedUsers = Array.from(userMap.values())
+      .filter((u) => matchesUserSearch(u, trimmed))
+      .slice(0, 6);
+
+    const postMap = new Map<string, Post>();
+    for (const p of searchablePosts) {
+      if (p?.id) postMap.set(p.id, p);
+    }
+    for (const lp of getLocalPosts()) {
+      if (lp?.id && !postMap.has(lp.id)) postMap.set(lp.id, lp);
+    }
+
+    const matchedPosts = Array.from(postMap.values())
+      .filter((p) => matchesPostSearch(p, trimmed))
       .slice(0, 4);
     return { users: matchedUsers, posts: matchedPosts };
-  }, [searchQuery, allUsers, searchablePosts]);
+  }, [searchQuery, allUsers, liveUserMatches, searchablePosts]);
 
   const centerTabs = [
     { path: '/', label: t(language, 'home'), icon: Home },

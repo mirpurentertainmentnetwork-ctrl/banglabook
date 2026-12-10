@@ -9,14 +9,15 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
-import { ensureUserProfile, upsertUserSession } from '../services/firestoreService';
+import { auth, db, googleProvider } from '../firebase';
+import { ensureUserProfile, updateUserProfileFields, upsertUserSession } from '../services/firestoreService';
 import type { RecentAccountRecord, UserProfile } from '../types/banglabook';
 import { upsertRecentAccount } from '../utils/banglabookLogic';
 import { PROFILE_UPDATED_EVENT, upsertCachedUserProfile } from '../utils/localCache';
 
 const RECENT_ACCOUNTS_KEY = 'bb_recent_accounts';
 const DEVICE_SESSION_KEY = 'bb_device_session_id';
+const pendingRegistrationNames = new Map<string, string>();
 
 export function getOrCreateDeviceSessionId(): string {
   if (typeof window === 'undefined') return 'web_session';
@@ -99,10 +100,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function initUserProfile(user: User): Promise<void> {
     setProfileError(null);
+    const emailKey = (user.email || '').trim().toLowerCase();
+    const pendingName = emailKey ? pendingRegistrationNames.get(emailKey) : undefined;
+    const resolvedName =
+      pendingName || user.displayName || user.email?.split('@')[0] || 'Banglabook Member';
+
     try {
       const ensured = await ensureUserProfile({
         uid: user.uid,
-        name: user.displayName || user.email?.split('@')[0] || 'Banglabook Member',
+        name: resolvedName,
         email: user.email || '',
       });
       const cached = upsertCachedUserProfile(ensured);
@@ -249,23 +255,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function registerWithEmail(name: string, email: string, password: string) {
-    const cleanName = name.trim();
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await updateProfile(cred.user, { displayName: cleanName });
-    await ensureUserProfile({
-      uid: cred.user.uid,
-      name: cleanName,
-      email: email.trim(),
-    });
+    const cleanName = name.trim() || email.trim().split('@')[0] || 'Banglabook Member';
+    const cleanEmail = email.trim();
+    pendingRegistrationNames.set(cleanEmail.toLowerCase(), cleanName);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => undefined);
+      try {
+        const ensured = await ensureUserProfile({
+          uid: cred.user.uid,
+          name: cleanName,
+          email: cleanEmail,
+        });
+        if (ensured.name !== cleanName) {
+          await updateUserProfileFields(cred.user.uid, { name: cleanName }).catch(() => undefined);
+        }
+      } catch (err) {
+        console.warn('Profile creation deferred offline during registration:', err);
+      }
+    } finally {
+      pendingRegistrationNames.delete(cleanEmail.toLowerCase());
+    }
   }
 
   async function signInWithGoogle() {
     const cred = await signInWithPopup(auth, googleProvider);
-    await ensureUserProfile({
-      uid: cred.user.uid,
-      name: cred.user.displayName || cred.user.email?.split('@')[0] || 'Banglabook Member',
-      email: cred.user.email || '',
-    });
+    try {
+      await ensureUserProfile({
+        uid: cred.user.uid,
+        name: cred.user.displayName || cred.user.email?.split('@')[0] || 'Banglabook Member',
+        email: cred.user.email || '',
+      });
+    } catch (err) {
+      console.warn('Profile sync deferred offline during Google sign-in:', err);
+    }
   }
 
   async function retryProfileInit() {

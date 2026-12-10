@@ -16,10 +16,20 @@ import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
-import { sendFriendRequest } from '../services/firestoreService';
-import type { BanglabookPage, GroupItem, Listing, Post } from '../types/banglabook';
-import { formatListingPrice, getMediaUrl } from '../utils/banglabookLogic';
 import {
+  fetchPublicPostsForSearch,
+  searchPublicUsers,
+  sendFriendRequest,
+} from '../services/firestoreService';
+import type { BanglabookPage, GroupItem, Listing, Post, UserProfile } from '../types/banglabook';
+import {
+  formatListingPrice,
+  getMediaUrl,
+  matchesPostSearch,
+  matchesUserSearch,
+} from '../utils/banglabookLogic';
+import {
+  getCachedUsersList,
   getLocalGroups,
   getLocalListings,
   getLocalPages,
@@ -40,10 +50,13 @@ export function SearchPage() {
   const [activeTab, setActiveTab] = useState<SearchTab>('all');
   const [loading, setLoading] = useState(true);
 
+  const [remoteUsers, setRemoteUsers] = useState<UserProfile[]>([]);
   const [posts, setPosts] = useState<Post[]>(() => getLocalPosts());
   const [listings, setListings] = useState<Listing[]>(() => getLocalListings());
   const [groups, setGroups] = useState<GroupItem[]>(() => getLocalGroups());
   const [pages, setPages] = useState<BanglabookPage[]>(() => getLocalPages());
+
+  const urlQuery = (searchParams.get('q') || '').trim();
 
   useEffect(() => {
     setInputQ(searchParams.get('q') || '');
@@ -55,19 +68,16 @@ export function SearchPage() {
     setLoading(true);
 
     Promise.all([
-      getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(60))).catch(() => null),
+      searchPublicUsers(urlQuery).catch(() => []),
+      fetchPublicPostsForSearch(80).catch(() => getLocalPosts()),
       getDocs(query(collection(db, 'listings'), orderBy('createdAt', 'desc'), limit(60))).catch(() => null),
       getDocs(query(collection(db, 'groups'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null),
       getDocs(query(collection(db, 'pages'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null),
     ])
-      .then(([postSnap, listingSnap, groupSnap, pageSnap]) => {
+      .then(([foundUsers, foundPosts, listingSnap, groupSnap, pageSnap]) => {
         if (cancelled) return;
-        setPosts(
-          mergeByIdSorted(
-            postSnap ? postSnap.docs.map((d) => d.data() as Post) : [],
-            getLocalPosts()
-          )
-        );
+        setRemoteUsers(foundUsers);
+        setPosts(foundPosts);
         setListings(
           mergeByIdSorted(
             listingSnap ? listingSnap.docs.map((d) => d.data() as Listing) : [],
@@ -94,30 +104,33 @@ export function SearchPage() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, profile]);
+  }, [authReady, profile, urlQuery]);
 
-  const q = (searchParams.get('q') || '').trim().toLowerCase();
+  const q = urlQuery.toLowerCase();
+
+  const directoryUsers = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of getCachedUsersList()) {
+      if (u?.uid) map.set(u.uid, u);
+    }
+    for (const u of allUsers) {
+      if (u?.uid) map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
+    }
+    for (const u of remoteUsers) {
+      if (u?.uid) map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
+    }
+    return Array.from(map.values());
+  }, [allUsers, remoteUsers]);
 
   const matchedUsers = useMemo(() => {
-    if (!q) return allUsers.slice(0, 12);
-    return allUsers.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.username.toLowerCase().includes(q) ||
-        (u.hometown || '').toLowerCase().includes(q) ||
-        (u.work || '').toLowerCase().includes(q)
-    );
-  }, [allUsers, q]);
+    if (!urlQuery) return directoryUsers.slice(0, 20);
+    return directoryUsers.filter((u) => matchesUserSearch(u, urlQuery));
+  }, [directoryUsers, urlQuery]);
 
   const matchedPosts = useMemo(() => {
-    if (!q) return posts.slice(0, 15);
-    return posts.filter(
-      (p) =>
-        p.text.toLowerCase().includes(q) ||
-        p.authorName.toLowerCase().includes(q) ||
-        (p.feeling || '').toLowerCase().includes(q)
-    );
-  }, [posts, q]);
+    if (!urlQuery) return posts.slice(0, 20);
+    return posts.filter((p) => matchesPostSearch(p, urlQuery));
+  }, [posts, urlQuery]);
 
   const matchedListings = useMemo(() => {
     if (!q) return listings.slice(0, 12);

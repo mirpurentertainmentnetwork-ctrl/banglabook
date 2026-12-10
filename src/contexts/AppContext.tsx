@@ -153,7 +153,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let unsubUsers: (() => void) | undefined;
     try {
       unsubUsers = onSnapshot(
-        query(collection(db, 'users'), where('visibility', '==', 'public'), limit(100)),
+        query(collection(db, 'users'), where('visibility', '==', 'public'), limit(300)),
         (snap) => {
           const fetched = snap.docs.map((d) => d.data() as UserProfile);
           if (fetched.length > 0) {
@@ -170,7 +170,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               }
               const merged = Array.from(map.values());
               try {
-                localStorage.setItem('bb_cached_users', JSON.stringify(merged.slice(0, 120)));
+                localStorage.setItem('bb_cached_users', JSON.stringify(merged.slice(0, 300)));
               } catch {}
               return merged;
             });

@@ -352,13 +352,12 @@ export function MessagesPage() {
       let imageMimeType: string | undefined;
 
       if (pickedFile) {
-        const [uploaded, b64] = await Promise.all([
-          uploadMediaFile(pickedFile, 'message'),
-          fileToBase64(pickedFile),
-        ]);
+        const uploaded = await uploadMediaFile(pickedFile, 'message');
         mediaFileId = uploaded.fileId;
-        imageBase64 = b64;
         imageMimeType = pickedFile.type || 'image/jpeg';
+        if (pickedFile.size <= 1_200_000) {
+          imageBase64 = await fileToBase64(pickedFile);
+        }
       }
 
       await saveAiThreadMessage(profile.uid, {
@@ -375,6 +374,7 @@ export function MessagesPage() {
         message: prompt,
         history,
         language,
+        imageFileId: mediaFileId,
         imageBase64,
         imageMimeType,
       });

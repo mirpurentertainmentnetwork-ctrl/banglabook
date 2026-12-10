@@ -27,6 +27,9 @@ import {
   isStoryActive,
   isValidFirebaseId,
   MARKETPLACE_CATEGORIES,
+  matchesPostSearch,
+  matchesUserSearch,
+  normalizeSearchQuery,
   parseHttpRange,
   planChunkRanges,
   sanitizeUsername,
@@ -299,4 +302,33 @@ test('inferMediaMimeType, detectMediaKind, isPossibleManifestPath, and planChunk
   ]);
 });
 
+test('matchesUserSearch and matchesPostSearch handle @username handles, multi-token names, and post fields', () => {
+  assert.equal(normalizeSearchQuery('  @Rahim.Ahmed '), 'rahim.ahmed');
 
+  const user = {
+    uid: 'uid_abc123',
+    name: 'Rahim Uddin Ahmed',
+    nameLower: 'rahim uddin ahmed',
+    username: 'rahim.ahmed.uid12',
+    hometown: 'Sylhet',
+    work: 'Software Engineer',
+    education: 'BUET',
+  };
+
+  assert.equal(matchesUserSearch(user, '@rahim.ahmed'), true);
+  assert.equal(matchesUserSearch(user, 'rahim ahmed'), true);
+  assert.equal(matchesUserSearch(user, 'Sylhet'), true);
+  assert.equal(matchesUserSearch(user, 'BUET'), true);
+  assert.equal(matchesUserSearch(user, 'uid_abc123'), true);
+  assert.equal(matchesUserSearch(user, 'nonexistent'), false);
+
+  const post = {
+    text: 'Beautiful morning in Coxs Bazar!',
+    authorName: 'Rahim Ahmed',
+    feeling: 'excited',
+    linkPreview: { title: 'Travel Bangladesh', description: 'Beach guide' },
+  };
+  assert.equal(matchesPostSearch(post, '@rahim'), true);
+  assert.equal(matchesPostSearch(post, 'Travel Bangladesh'), true);
+  assert.equal(matchesPostSearch(post, 'cricket'), false);
+});
