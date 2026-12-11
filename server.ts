@@ -573,8 +573,49 @@ async function handlePostBackup(req: express.Request, res: express.Response) {
   }
 }
 
+async function handleMessageBackup(req: express.Request, res: express.Response) {
+  try {
+    const token = extractBearerToken(req);
+    const verifiedUser = await verifyFirebaseIdToken(token);
+    if (!verifiedUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    const { conversationId, senderName, recipientName, text, mediaFileIds } = req.body as {
+      conversationId?: string;
+      senderName?: string;
+      recipientName?: string;
+      text?: string;
+      mediaFileIds?: string[];
+    };
+
+    if (!conversationId || typeof conversationId !== 'string') {
+      res.status(400).json({ error: 'conversationId is required.' });
+      return;
+    }
+
+    const telegramMessageId = await sendPostBackupToTelegram({
+      postId: conversationId,
+      authorId: verifiedUser.uid,
+      authorName: typeof senderName === 'string' ? senderName.slice(0, 100) : 'User',
+      audience: 'Private Chat',
+      text: `[Chat Backup: ${senderName || 'User'} -> ${recipientName || 'Recipient'}]\n${typeof text === 'string' ? text.slice(0, 2000) : ''}`,
+      mediaFileIds: Array.isArray(mediaFileIds)
+        ? mediaFileIds.filter((id): id is string => typeof id === 'string').slice(0, 10)
+        : [],
+    });
+
+    res.json({ telegramMessageId, messageId: telegramMessageId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Message backup failed';
+    res.status(500).json({ error: message });
+  }
+}
+
 app.post('/api/posts/backup', handlePostBackup);
 app.post('/api/backup-post', handlePostBackup);
+app.post('/api/messages/backup', handleMessageBackup);
 
 app.post('/api/posts/delete', async (req, res) => {
   try {

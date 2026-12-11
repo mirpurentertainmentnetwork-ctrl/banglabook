@@ -7,7 +7,7 @@ import AgoraRTC, {
 } from 'agora-rtc-sdk-ng';
 import { fetchAgoraConfig, fetchAgoraToken } from '../services/api';
 
-AgoraRTC.setLogLevel(3); // warning/error only
+AgoraRTC.setLogLevel(4); // Suppress internal SDK error logging for expected browser permission prompts
 
 export interface AgoraSessionHandles {
   client: IAgoraRTCClient;
@@ -15,6 +15,7 @@ export interface AgoraSessionHandles {
   localVideoTrack: ICameraVideoTrack | null;
   screenTrack: ILocalVideoTrack | null;
   agoraUid: number;
+  permissionDeniedDevices?: Array<'microphone' | 'camera'>;
   cleanup: () => Promise<void>;
 }
 
@@ -27,6 +28,7 @@ export interface AgoraJoinOptions {
   withVideo: boolean;
   onRemoteUsersChange: (users: IAgoraRTCRemoteUser[]) => void;
   onActiveSpeaker?: (volumes: Array<{ uid: number | string; level: number }>) => void;
+  onPermissionDenied?: (device: 'microphone' | 'camera') => void;
 }
 
 export async function joinAgoraChannel(options: AgoraJoinOptions): Promise<AgoraSessionHandles> {
@@ -93,18 +95,36 @@ export async function joinAgoraChannel(options: AgoraJoinOptions): Promise<Agora
   let localAudioTrack: IMicrophoneAudioTrack | null = null;
   let localVideoTrack: ICameraVideoTrack | null = null;
 
+  const deniedDevices: Array<'microphone' | 'camera'> = [];
+
   if (options.role === 'publisher') {
     const toPublish: Array<IMicrophoneAudioTrack | ICameraVideoTrack> = [];
     if (options.withAudio) {
-      localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
-      toPublish.push(localAudioTrack);
+      try {
+        localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+        toPublish.push(localAudioTrack);
+      } catch (err: unknown) {
+        console.warn('Microphone permission not granted or device unavailable:', err);
+        deniedDevices.push('microphone');
+        options.onPermissionDenied?.('microphone');
+      }
     }
     if (options.withVideo) {
-      localVideoTrack = await AgoraRTC.createCameraVideoTrack();
-      toPublish.push(localVideoTrack);
+      try {
+        localVideoTrack = await AgoraRTC.createCameraVideoTrack();
+        toPublish.push(localVideoTrack);
+      } catch (err: unknown) {
+        console.warn('Camera permission not granted or device unavailable:', err);
+        deniedDevices.push('camera');
+        options.onPermissionDenied?.('camera');
+      }
     }
     if (toPublish.length > 0) {
-      await client.publish(toPublish);
+      try {
+        await client.publish(toPublish);
+      } catch (pubErr) {
+        console.warn('Agora client.publish non-fatal error:', pubErr);
+      }
     }
   }
 
@@ -114,6 +134,7 @@ export async function joinAgoraChannel(options: AgoraJoinOptions): Promise<Agora
     localVideoTrack,
     screenTrack: null,
     agoraUid,
+    permissionDeniedDevices: deniedDevices,
     cleanup: async () => {
       try {
         localAudioTrack?.stop();

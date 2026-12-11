@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Bell, Home, MessageCircle, ShoppingBag, Tv, Users, UsersRound, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { t } from '../utils/i18n';
+import { AdsterraGlobalScripts } from './AdsterraGlobalScripts';
 import { FloatingChats } from './FloatingChats';
 import { GlobalCallOverlay } from './GlobalCallOverlay';
 import { OfflineIndicator } from './OfflineIndicator';

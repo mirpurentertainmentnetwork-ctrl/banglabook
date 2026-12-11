@@ -426,3 +426,27 @@ export async function fetchLinkPreview(url: string): Promise<LinkPreviewData | n
     return null;
   }
 }
+
+export async function backupMessageToTelegram(params: {
+  conversationId: string;
+  senderName: string;
+  recipientName: string;
+  text: string;
+  mediaFileIds: string[];
+}): Promise<number | undefined> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/messages/backup', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(params),
+    });
+    const data = await parseJsonSafe<{ telegramMessageId?: number }>(res, 'Failed backing up message to Telegram');
+    return data.telegramMessageId;
+  } catch {
+    return undefined;
+  }
+}

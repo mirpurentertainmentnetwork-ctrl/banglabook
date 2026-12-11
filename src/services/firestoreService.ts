@@ -75,7 +75,7 @@ import {
   formatCallDuration,
   mapUidToAgoraNumber,
 } from '../utils/agoraLogic';
-import { backupPostToTelegram, deleteTelegramBackupMessages } from './api';
+import { backupMessageToTelegram, backupPostToTelegram, deleteTelegramBackupMessages } from './api';
 import {
   getCachedUsersList,
   getLocalPosts,
@@ -768,6 +768,16 @@ export async function sendDirectMessage(params: {
     if (params.replyToText) msgPayload.replyToText = params.replyToText.slice(0, 500);
     if (params.replyToSenderId) msgPayload.replyToSenderId = params.replyToSenderId.slice(0, 128);
     if (params.forwardedFrom) msgPayload.forwardedFrom = params.forwardedFrom.slice(0, 100);
+    const telegramBackupMsgId = await backupMessageToTelegram({
+      conversationId: cid,
+      senderName: params.sender.name,
+      recipientName: params.recipient.name,
+      text: cleanText || (params.media ? `[Media: ${params.media.type}]` : '[Sticker]'),
+      mediaFileIds: params.media ? [params.media.fileId] : [],
+    });
+    if (telegramBackupMsgId) {
+      msgPayload.telegramMessageId = telegramBackupMsgId;
+    }
     await setDoc(msgRef, msgPayload);
 
     return cid;

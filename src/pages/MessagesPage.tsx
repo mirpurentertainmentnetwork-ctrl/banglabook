@@ -247,6 +247,17 @@ export function MessagesPage() {
     if (!overrideText) setText('');
     const currentReply = replyingTo;
     setReplyingTo(null);
+
+    const optimisticMsg: ChatMessage = {
+      id: `opt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      senderId: profile.uid,
+      text: body,
+      mediaType: '',
+      readBy: [profile.uid],
+      createdAt: { seconds: Math.floor(Date.now() / 1000), nanoseconds: 0 } as unknown as any,
+    };
+    setMessages((prev) => [...prev, optimisticMsg]);
+
     setSending(true);
     try {
       await sendDirectMessage({

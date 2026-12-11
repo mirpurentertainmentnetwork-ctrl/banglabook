@@ -63,6 +63,15 @@ export function GlobalCallOverlay() {
       onRemoteUsersChange: (users) => {
         if (!cancelled) setRemoteUsers(users);
       },
+      onPermissionDenied: (device) => {
+        if (!cancelled) {
+          setAgoraError(
+            device === 'microphone'
+              ? 'Microphone permission denied. Allow microphone access in your browser address bar/settings to speak.'
+              : 'Camera permission denied. Allow camera access in your browser address bar/settings for video.'
+          );
+        }
+      },
     })
       .then((handles) => {
         if (cancelled) {
@@ -70,6 +79,12 @@ export function GlobalCallOverlay() {
           return;
         }
         sessionRef.current = handles;
+        if (handles.permissionDeniedDevices?.includes('microphone')) {
+          setMuted(true);
+        }
+        if (handles.permissionDeniedDevices?.includes('camera')) {
+          setCameraOff(true);
+        }
         if (handles.localVideoTrack && localVideoRef.current) {
           handles.localVideoTrack.play(localVideoRef.current);
         }
