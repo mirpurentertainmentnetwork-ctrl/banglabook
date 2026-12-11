@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bell,
@@ -326,26 +326,40 @@ export function HomeFeedPage() {
             </Link>
           </div>
         ) : (
-          mergedFeed.map((post, idx) => (
-            <div key={post.id}>
-              <PostCard
-                post={post}
-                onDeleted={(id) => {
-                  setPublicPosts((prev) => prev.filter((p) => p.id !== id));
-                  setExtraPosts((prev) => prev.filter((p) => p.id !== id));
-                }}
-                onUpdated={(updated) => {
-                  setExtraPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-                }}
-              />
-              {/* Every 3 posts, display high-visibility native sponsored ad */}
-              {idx % 3 === 2 && (
-                <div className="my-4">
-                  <AdBanner format={idx % 6 === 2 ? 'native' : 'native_2'} />
-                </div>
-              )}
+          <div className="space-y-4">
+            {mergedFeed.map((post, idx) => (
+              <React.Fragment key={post.id}>
+                <PostCard
+                  post={post}
+                  onDeleted={(id) => {
+                    setPublicPosts((prev) => prev.filter((p) => p.id !== id));
+                    setExtraPosts((prev) => prev.filter((p) => p.id !== id));
+                  }}
+                  onUpdated={(updated) => {
+                    setExtraPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+                  }}
+                />
+                {/* Every 2 posts, show a guaranteed high-conversion smartlink sponsored feed card */}
+                {idx % 2 === 0 && (
+                  <div className="my-3">
+                    <AdBanner format="smartlink" />
+                  </div>
+                )}
+                {/* Every 3 posts, display high-visibility native sponsored ad */}
+                {idx % 3 === 2 && (
+                  <div className="my-4">
+                    <AdBanner format={idx % 6 === 2 ? 'native' : 'native_2'} />
+                  </div>
+                )}
+              </React.Fragment>
+            ))}
+            {/* Infinite Feed Filler / Extra Sponsored Showcase Cards */}
+            <div className="my-4 space-y-4">
+              <AdBanner format="smartlink" />
+              <AdBanner format="native" />
+              <AdBanner format="300x250" />
             </div>
-          ))
+          </div>
         )}
       </div>
 
