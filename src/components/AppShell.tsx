@@ -105,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
+      <AdsterraGlobalScripts />
       <main>{children}</main>
       <FloatingChats />
       <GlobalCallOverlay />

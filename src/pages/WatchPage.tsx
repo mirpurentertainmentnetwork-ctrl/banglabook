@@ -20,6 +20,7 @@ import {
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Avatar } from '../components/Avatar';
+import { AdBanner } from '../components/AdBanner';
 import { VideoUploadModal } from '../components/VideoUploadModal';
 import { getLocalVideos, mergeByIdSorted } from '../utils/localCache';
 import { useApp } from '../contexts/AppContext';
@@ -640,11 +641,26 @@ export function WatchPage() {
               {t(language, 'createReel')}
             </button>
           </div>
+
+          {/* Sponsored Sidebar Ad */}
+          <div className="hidden lg:block pt-3 border-t border-black/10 dark:border-white/10">
+            <AdBanner format="300x250" className="w-full" />
+          </div>
         </div>
       </aside>
 
       {/* Main Video Feed */}
       <div className="flex-1 max-w-3xl mx-auto w-full min-w-0">
+        {/* Top Sponsored Banner */}
+        <div className="mb-3">
+          <div className="hidden sm:block">
+            <AdBanner format="728x90" className="w-full" />
+          </div>
+          <div className="block sm:hidden">
+            <AdBanner format="320x50" className="w-full" />
+          </div>
+        </div>
+
         {/* Category Filter Strip */}
         <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-2">
           {CATEGORY_FILTERS.map((cat) => {
@@ -754,14 +770,22 @@ export function WatchPage() {
             </button>
           </div>
         ) : (
-          filteredVideos.map((video) => (
-            <WatchVideoCard
-              key={video.id}
-              video={video}
-              isSaved={savedIds.has(video.id)}
-              onDeleted={(id) => setVideos((prev) => prev.filter((item) => item.id !== id))}
-            />
-          ))
+          <div className="space-y-4">
+            {filteredVideos.map((video, idx) => (
+              <React.Fragment key={video.id}>
+                <WatchVideoCard
+                  video={video}
+                  isSaved={savedIds.has(video.id)}
+                  onDeleted={(id) => setVideos((prev) => prev.filter((item) => item.id !== id))}
+                />
+                {(idx + 1) % 3 === 0 && (
+                  <div className="my-2">
+                    <AdBanner format={idx % 2 === 0 ? 'native' : 'native_2'} />
+                  </div>
+                )}
+              </React.Fragment>
+            ))}
+          </div>
         )}
       </div>
 

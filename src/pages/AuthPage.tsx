@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Globe, Moon, Sun, UserCheck, X } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
+import { AdBanner } from '../components/AdBanner';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import type { RecentAccountRecord } from '../types/banglabook';
@@ -395,6 +396,16 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
           </div>
         </div>
       </main>
+
+      {/* Guaranteed Visible Sponsored Partner Banner */}
+      <div className="max-w-4xl w-full mx-auto my-4 px-4">
+        <div className="hidden sm:block">
+          <AdBanner format="728x90" className="w-full" />
+        </div>
+        <div className="block sm:hidden">
+          <AdBanner format="320x50" className="w-full" />
+        </div>
+      </div>
 
       <footer className="max-w-5xl w-full mx-auto text-center text-xs text-[#65676B] dark:text-[#B0B3B8]">
         Banglabook © 2026 · English (US) · বাংলা

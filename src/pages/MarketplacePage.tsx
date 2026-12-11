@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Bookmark,
@@ -18,6 +18,7 @@ import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, serverTi
 import { db } from '../firebase';
 import { getLocalListings, mergeByIdSorted } from '../utils/localCache';
 import { Avatar } from '../components/Avatar';
+import { AdBanner } from '../components/AdBanner';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { deleteTelegramBackupMessages, uploadMediaFile } from '../services/api';
@@ -394,6 +395,16 @@ export function MarketplacePage() {
         </div>
       </div>
 
+      {/* Guaranteed Visible Sponsored Marketplace Deals */}
+      <div className="mb-4">
+        <div className="hidden sm:block">
+          <AdBanner format="728x90" className="w-full" />
+        </div>
+        <div className="block sm:hidden">
+          <AdBanner format="320x50" className="w-full" />
+        </div>
+      </div>
+
       {/* Expandable Price & Location Filter Panel */}
       {filtersOpen && (
         <div className="bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 p-3.5 mb-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
@@ -463,90 +474,97 @@ export function MarketplacePage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {filtered.map((item) => {
+          {filtered.map((item, idx) => {
             const primaryPhoto = item.photos?.[0]?.fileId || item.imageFileId;
             const photoCount = item.photos?.length || (item.imageFileId ? 1 : 0);
             const isSaved = savedItemIds.has(`listing_${item.id}`);
             const priceLabel = formatListingPrice(item.price, item.currency);
 
             return (
-              <div
-                key={item.id}
-                className="bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 overflow-hidden flex flex-col hover:shadow-md transition-shadow"
-              >
-                <div className="aspect-square bg-[#E4E6EB] dark:bg-[#3A3B3C] relative overflow-hidden">
+              <React.Fragment key={item.id}>
+                <div
+                  className="bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 overflow-hidden flex flex-col hover:shadow-md transition-shadow"
+                >
+                  <div className="aspect-square bg-[#E4E6EB] dark:bg-[#3A3B3C] relative overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => openDetail(item)}
+                      className="w-full h-full flex items-center justify-center focus:outline-none"
+                      aria-label={`View ${item.title}`}
+                    >
+                      {primaryPhoto ? (
+                        <img
+                          src={getMediaUrl(primaryPhoto)}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ShoppingBag className="w-10 h-10 text-[#65676B] dark:text-[#B0B3B8]" />
+                      )}
+                    </button>
+
+                    {item.status === 'sold' && (
+                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#E41E3F] text-white text-[11px] font-bold">
+                        SOLD
+                      </span>
+                    )}
+
+                    {photoCount > 1 && (
+                      <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/65 text-white text-[11px] font-semibold tabular-nums">
+                        1/{photoCount}
+                      </span>
+                    )}
+
+                    {profile && (
+                      <button
+                        type="button"
+                        disabled={savingId === item.id}
+                        aria-label={isSaved ? `Unsave ${item.title}` : `Save ${item.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleSaveListing(item);
+                        }}
+                        className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center shadow-sm transition-colors ${
+                          isSaved
+                            ? 'bg-[#0866FF] text-white'
+                            : 'bg-white/90 dark:bg-[#242526]/90 text-[#050505] dark:text-[#E4E6EB] hover:bg-white'
+                        }`}
+                      >
+                        <Bookmark className="w-4 h-4" fill={isSaved ? 'currentColor' : 'none'} />
+                      </button>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => openDetail(item)}
-                    className="w-full h-full flex items-center justify-center focus:outline-none"
-                    aria-label={`View ${item.title}`}
+                    className="p-3 flex-1 flex flex-col justify-between gap-1 text-left"
                   >
-                    {primaryPhoto ? (
-                      <img
-                        src={getMediaUrl(primaryPhoto)}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <ShoppingBag className="w-10 h-10 text-[#65676B] dark:text-[#B0B3B8]" />
-                    )}
+                    <div>
+                      <p className="text-base font-extrabold tabular-nums text-[#050505] dark:text-[#E4E6EB]">
+                        {priceLabel}
+                      </p>
+                      <p className="text-sm font-semibold text-[#050505] dark:text-[#E4E6EB] line-clamp-1 mt-0.5">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] truncate mt-0.5">
+                        {item.condition} · {item.category}
+                      </p>
+                    </div>
+                    <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1 pt-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{item.location}</span>
+                    </p>
                   </button>
-
-                  {item.status === 'sold' && (
-                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#E41E3F] text-white text-[11px] font-bold">
-                      SOLD
-                    </span>
-                  )}
-
-                  {photoCount > 1 && (
-                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/65 text-white text-[11px] font-semibold tabular-nums">
-                      1/{photoCount}
-                    </span>
-                  )}
-
-                  {profile && (
-                    <button
-                      type="button"
-                      disabled={savingId === item.id}
-                      aria-label={isSaved ? `Unsave ${item.title}` : `Save ${item.title}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleToggleSaveListing(item);
-                      }}
-                      className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center shadow-sm transition-colors ${
-                        isSaved
-                          ? 'bg-[#0866FF] text-white'
-                          : 'bg-white/90 dark:bg-[#242526]/90 text-[#050505] dark:text-[#E4E6EB] hover:bg-white'
-                      }`}
-                    >
-                      <Bookmark className="w-4 h-4" fill={isSaved ? 'currentColor' : 'none'} />
-                    </button>
-                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => openDetail(item)}
-                  className="p-3 flex-1 flex flex-col justify-between gap-1 text-left"
-                >
-                  <div>
-                    <p className="text-base font-extrabold tabular-nums text-[#050505] dark:text-[#E4E6EB]">
-                      {priceLabel}
-                    </p>
-                    <p className="text-sm font-semibold text-[#050505] dark:text-[#E4E6EB] line-clamp-1 mt-0.5">
-                      {item.title}
-                    </p>
-                    <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] truncate mt-0.5">
-                      {item.condition} · {item.category}
-                    </p>
+                {(idx + 1) % 6 === 0 && (
+                  <div className="col-span-1 bg-white dark:bg-[#242526] rounded-xl border border-black/10 dark:border-white/10 p-2 overflow-hidden flex items-center justify-center">
+                    <AdBanner format="300x250" />
                   </div>
-                  <p className="text-xs text-[#65676B] dark:text-[#B0B3B8] flex items-center gap-1 pt-1">
-                    <MapPin className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{item.location}</span>
-                  </p>
-                </button>
-              </div>
+                )}
+              </React.Fragment>
             );
           })}
         </div>

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { collection, getDocs, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
+import { AdBanner } from '../components/AdBanner';
 import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
 import { PostComposer } from '../components/PostComposer';
@@ -224,6 +225,11 @@ export function HomeFeedPage() {
               </Link>
             );
           })}
+          {!sidebarCollapsed && (
+            <div className="pt-3">
+              <AdBanner format="smartlink" />
+            </div>
+          )}
         </div>
       </aside>
 
@@ -281,6 +287,14 @@ export function HomeFeedPage() {
           }}
         />
 
+        {/* Visible Sponsored Leaderboard / Mobile Banner */}
+        <div className="my-3 hidden sm:block">
+          <AdBanner format="728x90" />
+        </div>
+        <div className="my-3 sm:hidden">
+          <AdBanner format="320x50" />
+        </div>
+
         {loading ? (
           <div className="space-y-4">
             {[1, 2].map((n) => (
@@ -312,25 +326,32 @@ export function HomeFeedPage() {
             </Link>
           </div>
         ) : (
-          mergedFeed.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              onDeleted={(id) => {
-                setPublicPosts((prev) => prev.filter((p) => p.id !== id));
-                setExtraPosts((prev) => prev.filter((p) => p.id !== id));
-              }}
-              onUpdated={(updated) => {
-                setExtraPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-              }}
-            />
+          mergedFeed.map((post, idx) => (
+            <div key={post.id}>
+              <PostCard
+                post={post}
+                onDeleted={(id) => {
+                  setPublicPosts((prev) => prev.filter((p) => p.id !== id));
+                  setExtraPosts((prev) => prev.filter((p) => p.id !== id));
+                }}
+                onUpdated={(updated) => {
+                  setExtraPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+                }}
+              />
+              {/* Every 3 posts, display high-visibility native sponsored ad */}
+              {idx % 3 === 2 && (
+                <div className="my-4">
+                  <AdBanner format={idx % 6 === 2 ? 'native' : 'native_2'} />
+                </div>
+              )}
+            </div>
           ))
         )}
       </div>
 
-      {/* Right Contacts Online Status List */}
+      {/* Right Contacts Online Status List & Sponsored Box */}
       <aside aria-label={t(language, 'contacts')} className="hidden xl:block w-[280px] shrink-0">
-        <div className="sticky top-[72px] space-y-2">
+        <div className="sticky top-[72px] space-y-3">
           <div className="flex items-center justify-between px-2">
             <h2 className="text-sm font-bold text-[#65676B] dark:text-[#B0B3B8]">
               {t(language, 'contacts')}
@@ -345,7 +366,7 @@ export function HomeFeedPage() {
               Invite friends to Banglabook to start chatting.
             </p>
           ) : (
-            <div className="space-y-0.5 max-h-[calc(100vh-120px)] overflow-y-auto">
+            <div className="space-y-0.5 max-h-[300px] overflow-y-auto">
               {contactUsers.map((u) => {
                 const activeMs = timestampToMs(u.lastActiveAt);
                 const isOnline = activeMs > 0 && Date.now() - activeMs < 15 * 60 * 1000;
@@ -368,6 +389,11 @@ export function HomeFeedPage() {
               })}
             </div>
           )}
+
+          {/* Right Sidebar Sponsored 300x250 Ad */}
+          <div className="pt-2">
+            <AdBanner format="300x250" />
+          </div>
         </div>
       </aside>
     </div>
