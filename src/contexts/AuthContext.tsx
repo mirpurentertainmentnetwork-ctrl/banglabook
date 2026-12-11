@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -85,6 +86,7 @@ interface AuthContextValue {
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  signInAsGuest: () => Promise<void>;
   retryProfileInit: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -291,6 +293,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  async function signInAsGuest() {
+    const cred = await signInAnonymously(auth);
+    const guestName = `Guest_${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      await ensureUserProfile({
+        uid: cred.user.uid,
+        name: guestName,
+        email: `${cred.user.uid}@guest.local`,
+      });
+    } catch (err) {
+      console.warn('Guest profile sync deferred:', err);
+    }
+  }
+
   async function retryProfileInit() {
     if (!auth.currentUser) return;
     try {
@@ -318,6 +334,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInWithEmail,
         registerWithEmail,
         signInWithGoogle,
+        signInAsGuest,
         retryProfileInit,
         logout,
       }}

@@ -20,7 +20,7 @@ import {
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Avatar } from '../components/Avatar';
-import { AdBanner } from '../components/AdBanner';
+import { AdBanner, SMARTLINK_URLS } from '../components/AdBanner';
 import { VideoUploadModal } from '../components/VideoUploadModal';
 import { getLocalVideos, mergeByIdSorted } from '../utils/localCache';
 import { useApp } from '../contexts/AppContext';
@@ -79,9 +79,32 @@ function WatchVideoCard({
   const [sharing, setSharing] = useState(false);
   const [sharedDone, setSharedDone] = useState(false);
   const [savingBookmark, setSavingBookmark] = useState(false);
+  const [showInVideoAd, setShowInVideoAd] = useState(false);
+  const [adCountdown, setAdCountdown] = useState(5);
+  const [adCanSkip, setAdCanSkip] = useState(false);
 
   const viewRecordedRef = useRef(false);
   const pickerTimerRef = useRef<number | null>(null);
+
+  // Trigger YouTube-style in-video ad every 90 seconds (1:30 min) or on play
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowInVideoAd(true);
+      setAdCountdown(5);
+      setAdCanSkip(false);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [video.id]);
+
+  useEffect(() => {
+    if (!showInVideoAd) return;
+    if (adCountdown > 0) {
+      const t = setTimeout(() => setAdCountdown((c) => c - 1), 1000);
+      return () => clearTimeout(t);
+    } else {
+      setAdCanSkip(true);
+    }
+  }, [showInVideoAd, adCountdown]);
 
   useEffect(() => {
     setLocalCounts(video.reactionCounts);
@@ -271,8 +294,8 @@ function WatchVideoCard({
         </div>
       )}
 
-      {/* Video Player */}
-      <div className="bg-black relative">
+      {/* Video Player with YouTube-style In-Video Skip Ad Overlay */}
+      <div className="bg-black relative group">
         <video
           src={getMediaUrl(video.videoFileId)}
           poster={video.thumbnailFileId ? getMediaUrl(video.thumbnailFileId) : undefined}
@@ -284,6 +307,69 @@ function WatchVideoCard({
             video.kind === 'reel' ? 'max-h-[540px] object-contain' : 'aspect-video object-contain'
           }`}
         />
+
+        {/* YouTube-style In-Video Ad Overlay with Skip Button */}
+        {showInVideoAd && (
+          <div className="absolute inset-0 z-30 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-between p-4 sm:p-6 text-white text-center">
+            <div className="w-full flex items-center justify-between text-xs font-bold text-white/80">
+              <span className="px-2 py-0.5 rounded bg-[#0866FF] text-white uppercase tracking-wider text-[10px]">
+                Sponsored Ad · Adsterra VAST
+              </span>
+              <span className="tabular-nums">Ad · 0:{adCountdown < 10 ? `0${adCountdown}` : adCountdown}</span>
+            </div>
+
+            <div className="max-w-md w-full space-y-3 py-4">
+              <span className="text-xs font-extrabold uppercase text-amber-400 tracking-wider">
+                ⚡ Featured Partner Offer
+              </span>
+              <h4 className="text-base sm:text-lg font-black leading-snug">
+                Exclusive Rewards, Gaming &amp; Special Partner Promotions
+              </h4>
+              <p className="text-xs text-white/70 line-clamp-2">
+                Discover trending offers and instant bonus rewards on Banglabook sponsor network.
+              </p>
+              <a
+                href={SMARTLINK_URLS[0]}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setShowInVideoAd(false)}
+                className="inline-block px-5 py-2.5 rounded-full bg-[#0866FF] hover:bg-[#0756D6] text-white text-xs font-bold shadow-lg transition-transform hover:scale-105"
+              >
+                Learn More ↗
+              </a>
+            </div>
+
+            <div className="w-full flex justify-end">
+              {adCanSkip ? (
+                <button
+                  type="button"
+                  onClick={() => setShowInVideoAd(false)}
+                  className="px-4 py-2 rounded bg-white/20 hover:bg-white/30 text-white text-xs font-bold border border-white/30 shadow-md backdrop-blur-md transition-all active:scale-95 flex items-center gap-1.5"
+                >
+                  <span>Skip Ad</span>
+                  <span>▶</span>
+                </button>
+              ) : (
+                <span className="px-3 py-1.5 rounded bg-black/60 text-white/70 text-xs font-semibold tabular-nums border border-white/10">
+                  Skip in {adCountdown}s
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Mid-Roll Sponsored Video Ad / Smartlink Offer (Adsterra VAST / Social Bar Alternative) */}
+      <div className="p-3 bg-[#F0F2F5]/70 dark:bg-[#18191A]/70 border-y border-black/5 dark:border-white/5">
+        <div className="flex items-center justify-between text-[11px] font-bold text-[#0866FF] mb-1.5 px-1">
+          <span className="flex items-center gap-1">
+            🎬 Mid-Roll Sponsored Partner Offer (VAST / Vpaid Alternative)
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-[#0866FF] text-white text-[9px] uppercase tracking-wider">
+            Sponsored Ad
+          </span>
+        </div>
+        <AdBanner format="smartlink" />
       </div>
 
       {/* Stats Row */}

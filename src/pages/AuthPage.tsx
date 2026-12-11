@@ -26,7 +26,7 @@ interface AuthPageProps {
 }
 
 export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
-  const { signInWithEmail, registerWithEmail, signInWithGoogle } = useAuth();
+  const { signInWithEmail, registerWithEmail, signInWithGoogle, signInAsGuest } = useAuth();
   const { theme, setTheme, language, setLanguage } = useApp();
   const navigate = useNavigate();
 
@@ -120,6 +120,19 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
       navigate('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGuest() {
+    setError('');
+    setLoading(true);
+    try {
+      await signInAsGuest();
+      navigate('/');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Temporary Guest access failed.');
     } finally {
       setLoading(false);
     }
@@ -366,6 +379,16 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
                 />
               </svg>
               {t(language, 'continueWithGoogle')}
+            </button>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleGuest}
+              className="w-full h-11 rounded-lg border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-sm font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-2 transition-colors"
+            >
+              <span>🚀</span>
+              <span>{language === 'bn' ? 'গেস্ট হিসেবে প্রবেশ করুন (Anonymous Access)' : 'Continue as Guest (Anonymous Access)'}</span>
             </button>
 
             <div className="pt-3 border-t border-black/10 dark:border-white/10 text-center">
